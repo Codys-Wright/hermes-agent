@@ -41,17 +41,38 @@ export class CaptureGate {
     if (epoch !== this.epoch || this.blocked) {
       throw new Error('Voice input revoked')
     }
-    this.arm()
-    return media
-  }
-
-  arm(pending = false) {
     for (const track of this.tracks) {
       if (track.readyState === 'ended') {
         this.tracks.delete(track)
       }
     }
-    if (!this.sharing || this.timer || (!pending && !this.tracks.size)) {
+    return media
+  }
+
+  locked = false
+  muted = false
+
+  // Only explicit UI gestures may reopen after revocation. Keep the epoch:
+  // permissions requested by the old call must still be discarded.
+  desktopStart(start: () => void) {
+    if (this.sharing) {
+      if (this.locked || this.muted) {
+        return
+      }
+      if (!this.allowed) {
+        this.allow()
+      }
+    }
+    start()
+  }
+
+  release() {
+    clearTimeout(this.timer)
+    this.timer = undefined
+  }
+
+  arm() {
+    if (!this.sharing || this.timer) {
       return
     }
     this.timer = setTimeout(() => {
@@ -78,8 +99,7 @@ export class CaptureGate {
   close() {
     this.epoch++
     this.blocked = true
-    clearTimeout(this.timer)
-    this.timer = undefined
+    this.release()
     for (const track of this.tracks) {
       track.enabled = false
       track.stop()

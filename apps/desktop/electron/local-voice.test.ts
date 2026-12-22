@@ -8,6 +8,35 @@ import { expect, test, vi } from 'vitest'
 
 import { serveVoice } from './local-voice'
 
+test.each(['conversation', 'wake'] as const)('%s mic snapshots never time out', async mode => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-'))
+  const send = vi.fn()
+  const server = serveVoice(dir, send)
+  try {
+    await once(server.listener, 'listening')
+    vi.useFakeTimers()
+    server.publish({
+      owner: 'a',
+      mode,
+      mic: true,
+      muted: false,
+      voice: true,
+      thread: true,
+      state: 'listening',
+      tool: '',
+      reply: '',
+      transcript: '',
+      error: ''
+    })
+    vi.advanceTimersByTime(300000)
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('private socket, stale owner rejected, held mic revoked on disconnect', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'voice-'))
   const send = vi.fn()
@@ -34,9 +63,20 @@ test('private socket, stale owner rejected, held mic revoked on disconnect', asy
     client.write('{"v":1,"cmd":"subscribe"}\n')
     const [data] = await once(client, 'data')
     expect(JSON.parse(String(data)).owner).toBe('a')
-    client.write('{"v":1,"owner":"old","cmd":"cancel"}\n{"v":1,"owner":"a","cmd":"ptt","value":true}\n')
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ owner: 'a', cmd: 'ptt', value: true }))
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cancel' }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      client.write('{"v":1,"owner":"old","cmd":"cancel"}\n{"v":1,"owner":"a","cmd":"ptt","value":true}\n')
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ owner: 'a', cmd: 'ptt', value: true }))
+      expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ cmd: 'cancel' }))
+      client.write('{"v":1,"owner":"a","cmd":"ptt","value":false}\n')
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ owner: 'a', cmd: 'ptt', value: false }))
+      vi.advanceTimersByTime(300000)
+      expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ cmd: 'revoke' }))
+      client.write('{"v":1,"owner":"a","cmd":"ptt","value":true}\n')
+      await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ owner: 'a', cmd: 'ptt', value: true }))
+    } finally {
+      vi.useRealTimers()
+    }
     client.destroy()
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ owner: 'a', cmd: 'revoke' }))
   } finally {

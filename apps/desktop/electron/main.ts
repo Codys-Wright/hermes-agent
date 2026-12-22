@@ -13467,8 +13467,10 @@ ipcMain.on('hermes:voice:enable', (event, enabled) => {
       wc.setAudioMuted(false)
     }
     monitor.kill()
-    powerMonitor.off('suspend', shutdown)
-    powerMonitor.off('lock-screen', shutdown)
+    powerMonitor.off('suspend', pause)
+    powerMonitor.off('lock-screen', pause)
+    powerMonitor.off('resume', refresh)
+    powerMonitor.off('unlock-screen', refresh)
     wc.off('destroyed', shutdown)
     wc.off('render-process-gone', shutdown)
     wc.off('did-start-navigation', navigation)
@@ -13486,14 +13488,18 @@ ipcMain.on('hermes:voice:enable', (event, enabled) => {
   )
   stopVoiceShare = shutdown
   monitor.on('error', shutdown).on('exit', shutdown)
-  createInterface({ input: monitor.stdout }).on('line', line => {
+  const pause = () => {
     if (stopVoiceShare !== shutdown) {
       return
     }
-    if (/ActiveChanged.*true|does not have an owner|no longer/.test(line)) {
-      return shutdown()
+    voiceServer?.close()
+    voiceServer = undefined
+    if (!wc.isDestroyed()) {
+      wc.send('hermes:voice:command', { owner: '*', cmd: 'lock' })
     }
-    if (!line.includes('is owned by') || voiceServer) {
+  }
+  const refresh = () => {
+    if (stopVoiceShare !== shutdown || voiceServer) {
       return
     }
     try {
@@ -13512,7 +13518,7 @@ ipcMain.on('hermes:voice:enable', (event, enabled) => {
         { timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }
       )
       if (initial.toString().trim() !== '(false,)') {
-        return shutdown()
+        return pause()
       }
       voiceServer = serveVoice(runtime, command => {
         if (wc.isDestroyed()) {
@@ -13525,15 +13531,25 @@ ipcMain.on('hermes:voice:enable', (event, enabled) => {
         }
       })
       voiceServer.listener.once('error', shutdown)
+      wc.send('hermes:voice:command', { owner: '*', cmd: 'unlock' })
     } catch {
       shutdown()
+    }
+  }
+  createInterface({ input: monitor.stdout }).on('line', line => {
+    if (/ActiveChanged.*true|does not have an owner|no longer/.test(line)) {
+      pause()
+    } else if (/ActiveChanged.*false|is owned by/.test(line)) {
+      refresh()
     }
   })
   wc.once('destroyed', shutdown)
   wc.once('render-process-gone', shutdown)
   wc.on('did-start-navigation', navigation)
-  powerMonitor.on('suspend', shutdown)
-  powerMonitor.on('lock-screen', shutdown)
+  powerMonitor.on('suspend', pause)
+  powerMonitor.on('lock-screen', pause)
+  powerMonitor.on('resume', refresh)
+  powerMonitor.on('unlock-screen', refresh)
 })
 app.on('before-quit', () => stopVoiceShare?.())
 ipcMain.on('hermes:voice:publish', (event, snapshot) => {

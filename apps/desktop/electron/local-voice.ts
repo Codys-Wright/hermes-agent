@@ -17,7 +17,7 @@ export interface Snapshot {
 }
 export interface Command {
   owner: string
-  cmd: 'ptt' | 'mode' | 'mute' | 'voice' | 'open' | 'cancel' | 'revoke'
+  cmd: 'ptt' | 'mode' | 'mute' | 'voice' | 'open' | 'cancel' | 'revoke' | 'lock' | 'unlock'
   value?: boolean | Snapshot['mode']
 }
 
@@ -84,6 +84,15 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
     }
     if (!subscribed || !state || owner !== state.owner) {
       return
+    }
+    if (
+      cmd === 'cancel' ||
+      (cmd === 'ptt' && value === false) ||
+      (cmd === 'mute' && value === true) ||
+      (cmd === 'mode' && ['off', 'ptt', 'conversation', 'wake'].includes(value))
+    ) {
+      clearTimeout(deadline)
+      deadline = undefined
     }
     if (cmd === 'cancel' || cmd === 'open') {
       send({ cmd, owner })
@@ -168,10 +177,7 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
       if (state && state.owner !== next.owner) {
         revoke()
       }
-      if (next.mic && !deadline) {
-        deadline = setTimeout(drop, 60000)
-      }
-      if (!next.mic) {
+      if (next.mode !== 'ptt' || next.muted) {
         clearTimeout(deadline)
         deadline = undefined
       }

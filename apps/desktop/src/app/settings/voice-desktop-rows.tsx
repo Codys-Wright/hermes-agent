@@ -48,7 +48,7 @@ export function VoiceDesktopRows({ subpage }: { subpage?: string }) {
       {rows.includes('recordingShortcut') && window.hermesDesktop?.localVoice && (
         <ToggleRow
           checked={sharing}
-          description="Apps running as you can read captions and control your main window’s mic and call. Input stops after 60 seconds or on disconnect."
+          description="Apps running as you can read captions and control your main window’s mic and call. A held push-to-talk press stops after 60 seconds."
           label="Share voice with local apps"
           onChange={setLocalVoice}
         />

@@ -9,7 +9,11 @@ import type { Command } from '../../../../../electron/local-voice'
 
 import { useLocalVoice } from './use-local-voice'
 
-vi.mock('@/store/wake-word', () => ({ $wakeWord: { get: () => ({ listening: false }) }, stopClientCapture: vi.fn() }))
+vi.mock('@/store/wake-word', () => ({
+  $wakeWord: { get: () => ({ listening: false }) },
+  stopClientCapture: vi.fn(),
+  toggleWakeWord: vi.fn()
+}))
 vi.mock('@/lib/wake-indicator', () => ({ $wakeDetectedCount: { listen: () => () => {} } }))
 afterEach(() => {
   sessionStorage.clear()
@@ -93,7 +97,7 @@ test('a held press expires even if the permission grant arrives late', async () 
   capture.sharing = true
   const stop = vi.fn()
   try {
-    capture.arm(true)
+    capture.arm()
     const pending = capture.open(
       async () => ({ getAudioTracks: () => [{ enabled: true, stop }] }) as unknown as MediaStream
     )
@@ -105,9 +109,107 @@ test('a held press expires even if the permission grant arrives late', async () 
   }
 })
 
-test('60 second lease expires even without a renderer update', async () => {
+test.each(['GPT-Live', 'chained', 'wake', 'released then conversation', 'held', 'cancel', 'off', 'lock'])(
+  '%s: only a held press has a deadline; manual restart fences old grants',
+  async scenario => {
+    vi.useFakeTimers()
+    let send!: (c: Command) => void
+    const publish = vi.fn(),
+      end = vi.fn()
+    vi.stubGlobal('hermesDesktop', {
+      localVoice: {
+        enable: vi.fn(),
+        publish,
+        listen: (fn: typeof send) => {
+          send = fn
+          return () => {}
+        }
+      }
+    })
+    $localVoice.set(true)
+    const view = {
+      main: true,
+      scope: 'a',
+      active: false,
+      live: scenario !== 'chained',
+      thread: true,
+      disabled: false,
+      start: vi.fn(),
+      end,
+      cancel: vi.fn(),
+      conversation: {
+        status: 'listening',
+        muted: false,
+        wordsStore: { get: () => '' },
+        toggleMute: vi.fn(),
+        stopTurn: vi.fn()
+      },
+      tool: () => null,
+      answer: () => undefined,
+      captions: new Captions()
+    }
+    const hook = renderHook(useLocalVoice, { initialProps: view })
+    const owner = publish.mock.calls[0][0].owner
+    const track = { enabled: true, readyState: 'live', stop: vi.fn() }
+    const open = () => capture.open(async () => ({ getAudioTracks: () => [track] }) as unknown as MediaStream)
+    try {
+      const ptt = ['held', 'released then conversation'].includes(scenario)
+      if (ptt) {
+        send({ owner, cmd: 'ptt', value: true })
+      } else {
+        send({ owner, cmd: 'mode', value: scenario === 'wake' ? 'wake' : 'conversation' })
+      }
+      await open()
+      if (scenario !== 'wake') {
+        hook.rerender({ ...view, active: true })
+      }
+      end.mockClear()
+      vi.advanceTimersByTime(59999)
+      expect(capture.live).toBe(true)
+      if (scenario === 'released then conversation') {
+        send({ owner, cmd: 'ptt', value: false })
+        send({ owner, cmd: 'mode', value: 'conversation' })
+      }
+      if (['held', 'cancel', 'off', 'lock'].includes(scenario)) {
+        const pending = open()
+        if (scenario === 'held') {
+          vi.advanceTimersByTime(1)
+        } else if (scenario === 'off') {
+          send({ owner, cmd: 'mode', value: 'off' })
+        } else if (scenario === 'lock') {
+          send({ owner: '*', cmd: 'lock' })
+          capture.desktopStart(view.start)
+          expect(view.start).toHaveBeenCalledOnce()
+          send({ owner: '*', cmd: 'unlock' })
+        } else {
+          send({ owner, cmd: 'cancel' })
+        }
+        expect(capture.live).toBe(false)
+        hook.rerender(view)
+        capture.desktopStart(view.start)
+        await expect(pending).rejects.toThrow('revoked')
+        const fresh = { enabled: true, readyState: 'live', stop: vi.fn() }
+        await capture.open(async () => ({ getAudioTracks: () => [fresh] }) as unknown as MediaStream)
+        expect(capture.live).toBe(true)
+        expect(view.start).toHaveBeenCalledTimes(2)
+      } else {
+        vi.advanceTimersByTime(240001)
+        expect(end).not.toHaveBeenCalled()
+        expect(capture.live).toBe(true)
+        expect(publish).toHaveBeenLastCalledWith(
+          expect.objectContaining({ mode: scenario === 'wake' ? 'wake' : 'conversation', mic: true })
+        )
+      }
+    } finally {
+      hook.unmount()
+    }
+  }
+)
+
+test('held PTT expires even without a renderer update', async () => {
   vi.useFakeTimers()
   capture.sharing = true
+  capture.arm()
   const stop = vi.fn()
   try {
     await capture.open(

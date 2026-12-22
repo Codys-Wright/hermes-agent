@@ -6,7 +6,7 @@ import { useSessionView } from '@/app/chat/session-view'
 import { useI18n } from '@/i18n'
 import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
-import { Captions } from '@/lib/local-voice'
+import { Captions, capture } from '@/lib/local-voice'
 import {
   adoptSpokenReplySession,
   assistantTurnKey,
@@ -172,7 +172,7 @@ export function useComposerVoice({
 
   const {
     cancel: discardTake,
-    dictate,
+    dictate: toggleDictation,
     finishDictation,
     hasDictation,
     stopAndSend,
@@ -185,6 +185,13 @@ export function useComposerVoice({
     onTranscribeAudio
   })
 
+  const dictate = useCallback(() => {
+    if (voiceStatus === 'idle') {
+      capture.desktopStart(toggleDictation)
+    } else {
+      toggleDictation()
+    }
+  }, [toggleDictation, voiceStatus])
   const surfaceId = useComposerSurfaceId()
   const capturing = voiceConversationActive || voiceStatus !== 'idle'
 
@@ -378,7 +385,7 @@ export function useComposerVoice({
 
   const callAgain = useCallback(() => {
     if (!callAgainBlockedRef.current) {
-      activateConversation()
+      capture.desktopStart(activateConversation)
     }
   }, [activateConversation])
 
@@ -641,7 +648,7 @@ export function useComposerVoice({
       return
     }
 
-    startCall()
+    capture.desktopStart(startCall)
   }, [conversation, disabled, startCall, voiceConversationActive])
 
   useEffect(
@@ -749,7 +756,7 @@ export function useComposerVoice({
 
   // Explicit start/end for the on-screen conversation controls (the hotkey uses
   // the gated toggle above).
-  const startConversation = startCall
+  const startConversation = useCallback(() => capture.desktopStart(startCall), [startCall])
 
   const endConversation = useCallback(() => {
     handoffRef.current = null

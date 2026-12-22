@@ -61,7 +61,7 @@ export function useLocalVoice(view: View) {
     let last = ''
     let lastTime = 0
     capture.sharing = true
-    capture.arm()
+    capture.muted = muted
     api.enable(true)
     function shut() {
       held = started = false
@@ -129,13 +129,23 @@ export function useLocalVoice(view: View) {
       }
     }
     const unlisten = api.listen(command => {
-      if (command.owner !== owner && !(command.owner === '*' && command.cmd === 'revoke')) {
+      if (command.owner !== owner && !(command.owner === '*' && ['lock', 'unlock', 'revoke'].includes(command.cmd))) {
         return
       }
       const current = latest.current
       const call = current.conversation
       const { cmd, value } = command
-      if (cmd === 'revoke' || cmd === 'cancel') {
+      if (cmd === 'lock' || cmd === 'unlock') {
+        capture.locked = cmd === 'lock'
+        if (capture.locked) {
+          shut()
+        } else if (capture.revoked) {
+          mode = 'ptt'
+        }
+        last = ''
+      } else if (capture.locked) {
+        return
+      } else if (cmd === 'revoke' || cmd === 'cancel') {
         if (cmd === 'cancel' && current.active) {
           current.cancel()
         }
@@ -148,12 +158,14 @@ export function useLocalVoice(view: View) {
         localStorage.setItem(voiceKey, voice ? 'on' : 'off')
       } else if (cmd === 'mute') {
         muted = value === true
+        capture.muted = muted
         sessionStorage.setItem(muteKey, muted ? 'on' : 'off')
         if (current.active && call.muted !== muted) {
           call.toggleMute()
         }
         if (muted) {
           held = false
+          capture.release()
           capture.gate(false)
           stopClientCapture()
           if ($wakeWord.get().listening) {
@@ -182,6 +194,8 @@ export function useLocalVoice(view: View) {
               void toggleWakeWord()
             }
           } else if (!current.disabled || current.active) {
+            held = false
+            capture.release()
             mode = value
             capture.allow()
             if (!current.active) {
@@ -194,12 +208,13 @@ export function useLocalVoice(view: View) {
           held = started = true
           captions.heard('')
           capture.allow()
-          capture.arm(true)
+          capture.arm()
           if (!current.active) {
             current.start()
           }
         } else if (!value && held) {
           held = false
+          capture.release()
           capture.gate(false)
           if (!current.active || !captureReady(call.status, current.live)) {
             shut()

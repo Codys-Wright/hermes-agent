@@ -140,6 +140,9 @@ export function useLocalVoice(view: View) {
           current.cancel()
         }
         shut()
+        if (cmd === 'cancel') {
+          mode = 'ptt'
+        }
       } else if (cmd === 'voice') {
         voice = value === true
         localStorage.setItem(voiceKey, voice ? 'on' : 'off')
@@ -191,6 +194,7 @@ export function useLocalVoice(view: View) {
           held = started = true
           captions.heard('')
           capture.allow()
+          capture.arm(true)
           if (!current.active) {
             current.start()
           }

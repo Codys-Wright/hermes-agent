@@ -12735,6 +12735,11 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
   })
 
   const createdMainWindow = mainWindow
+  if (process.env.HERMES_DESKTOP_APP_NAME) {
+    // Keep an isolated copy identifiable in the task switcher after the HTML title loads.
+    createdMainWindow.setTitle(APP_NAME)
+    createdMainWindow.on('page-title-updated', event => event.preventDefault())
+  }
   minimizeToTray.registerWindow(createdMainWindow, { closeToTray: true })
   registerChatWindow(createdMainWindow)
   const defaultRoute = desktopProfilePreferences.getDefault()
@@ -13453,7 +13458,7 @@ ipcMain.on('hermes:voice:enable', (event, enabled) => {
       return
     }
     stopVoiceShare = undefined
-    if (!wc.isDestroyed()) {
+    if (!voiceServer?.hasOwner && !wc.isDestroyed()) {
       wc.send('hermes:voice:command', { owner: '*', cmd: 'revoke' })
     }
     voiceServer?.close()

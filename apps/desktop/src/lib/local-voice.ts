@@ -45,13 +45,13 @@ export class CaptureGate {
     return media
   }
 
-  arm() {
+  arm(pending = false) {
     for (const track of this.tracks) {
       if (track.readyState === 'ended') {
         this.tracks.delete(track)
       }
     }
-    if (!this.sharing || this.timer || !this.tracks.size) {
+    if (!this.sharing || this.timer || (!pending && !this.tracks.size)) {
       return
     }
     this.timer = setTimeout(() => {

@@ -88,6 +88,23 @@ test.each([true, false])('live=%s: share one call, gate audio, invalidate owners
   }
 })
 
+test('a held press expires even if the permission grant arrives late', async () => {
+  vi.useFakeTimers()
+  capture.sharing = true
+  const stop = vi.fn()
+  try {
+    capture.arm(true)
+    const pending = capture.open(
+      async () => ({ getAudioTracks: () => [{ enabled: true, stop }] }) as unknown as MediaStream
+    )
+    vi.advanceTimersByTime(60000)
+    await expect(pending).rejects.toThrow('revoked')
+    expect(stop).toHaveBeenCalledOnce()
+  } finally {
+    capture.sharing = false
+  }
+})
+
 test('60 second lease expires even without a renderer update', async () => {
   vi.useFakeTimers()
   capture.sharing = true

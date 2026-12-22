@@ -161,6 +161,9 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
     listener,
     close,
     drop,
+    get hasOwner() {
+      return !!state
+    },
     publish(next: Snapshot) {
       if (state && state.owner !== next.owner) {
         revoke()

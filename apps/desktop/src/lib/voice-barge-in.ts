@@ -34,6 +34,7 @@
 //   TALK_CONFIRM_FRAMES more of talking within TALK_OVER_CONFIRM_MS trip the
 //   barge-in, and a cough or a door lets the reply be heard again.
 
+import { voiceInput } from '@/lib/local-voice'
 import { closeMeterContext, meterContextsClosed } from '@/lib/mic-meter-context'
 import { startVoiceLevelMeter } from '@/lib/voice-level-meter'
 import type { MicLevelListener, SharedMic } from '@/lib/voice-shared-mic'
@@ -255,7 +256,7 @@ export function monitorSpeechDuringPlayback(callbacks: BargeMonitorCallbacks): (
       return null
     }
 
-    const opened = await navigator.mediaDevices.getUserMedia({
+    const opened = await voiceInput({
       audio: { echoCancellation: true, noiseSuppression: true }
     })
 

@@ -6,6 +6,7 @@ import { useSessionView } from '@/app/chat/session-view'
 import { useI18n } from '@/i18n'
 import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
+import { Captions } from '@/lib/local-voice'
 import {
   adoptSpokenReplySession,
   assistantTurnKey,
@@ -54,6 +55,7 @@ import { useComposerScope, useComposerSurfaceId } from '../scope'
 import type { ChatBarProps } from '../types'
 
 import { useAutoSpeakReplies } from './use-auto-speak-replies'
+import { useLocalVoice } from './use-local-voice'
 import { useVoiceConversation } from './use-voice-conversation'
 import { useVoiceLiveConversation } from './use-voice-live-conversation'
 import { chatLiveHistory } from './use-voice-live-prewarm'
@@ -380,13 +382,17 @@ export function useComposerVoice({
     }
   }, [activateConversation])
 
+  const [captions] = useState(() => new Captions())
   const chainedConversation = useVoiceConversation({
     activeToolLabel,
     asideRows: () => $messages.get().filter(message => message.voiceAside === true).length,
     busy,
     consumePendingResponse,
     enabled: voiceConversationActive && !liveEngineActive,
-    onFatalError: () => setVoiceConversationActive(false),
+    onFatalError: () => {
+      captions.error = 'Voice unavailable'
+      setVoiceConversationActive(false)
+    },
     // Speaking over the model mid-generation interrupts the in-flight turn —
     // the same seam as the Stop button — so the interjection becomes the next
     // turn instead of waiting behind a reply the user already rejected.
@@ -403,8 +409,10 @@ export function useComposerVoice({
     beginSpokenLine,
     // Said as the turn finished, its answer unheard: sent as an aside's follow-up (the user's words,
     // marked spoken; the backend's chained note tells that turn to give the unheard answer again).
-    onSubmit: (text, followsUnheardAnswer) =>
-      submitVoiceTurn(text, followsUnheardAnswer ? spokenAside('chained') : undefined),
+    onSubmit: (text, followsUnheardAnswer) => {
+      captions.heard(text)
+      return submitVoiceTurn(text, followsUnheardAnswer ? spokenAside('chained') : undefined)
+    },
     onTranscribeAudio,
     pendingResponse: pendingTurnResponse,
     // Before the conversation opens the mic, wait for any in-flight wake.pause
@@ -502,6 +510,7 @@ export function useComposerVoice({
   }
 
   const liveConversation = useVoiceLiveConversation({
+    captions,
     turnProgress,
     voicePrompts,
     beforeMicOpen: () => wakePauseBarrierRef.current ?? undefined,
@@ -515,7 +524,10 @@ export function useComposerVoice({
       ? text => sendSpokenAside(() => onSteerHidden(text.replace(/\s+/g, ' ').trim(), spokenAside('live')))
       : undefined,
     onAuthFallback: noteAuthFallback,
-    onFatalError: () => setVoiceConversationActive(false),
+    onFatalError: () => {
+      captions.error = 'Voice unavailable'
+      setVoiceConversationActive(false)
+    },
     onReconnect: callAgain,
     onInterrupt,
     onStartFailed: fallBackFromRefusedEngine,
@@ -744,6 +756,37 @@ export function useComposerVoice({
     setVoiceConversationActive(false)
     void conversation.end()
   }, [conversation])
+
+  const shareScope = useRef({ key: sessionKey, generation: 0 })
+  const previousKey = shareScope.current.key
+  if (previousKey !== sessionKey) {
+    if (!(previousKey && isFreshDraftScope(previousKey) && sessionHandoff)) {
+      shareScope.current.generation++
+    }
+    shareScope.current.key = sessionKey
+  }
+  useLocalVoice({
+    main: target === 'main',
+    scope: String(shareScope.current.generation),
+    active: voiceConversationActive,
+    live: liveEngineActive,
+    thread: Boolean(sessionId),
+    disabled,
+    start: startCall,
+    end: endConversation,
+    conversation,
+    captions,
+    cancel: () => {
+      if (busy) {
+        void onInterrupt?.()
+      }
+    },
+    tool: activeToolLabel,
+    answer: () => {
+      const last = $messages.get().findLast(m => m.role === 'assistant' && !m.hidden)
+      return last && !last.pending ? { id: last.id, text: chatMessageText(last) } : undefined
+    }
+  })
 
   // ChatBar stays mounted across chat switches (HADESK-620), so the microphone
   // and hands-free conversation no longer unmount with the chat they started

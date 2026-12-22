@@ -8,6 +8,7 @@
  */
 
 import { bytesToBase64 } from './base64'
+import { voiceInput } from './local-voice'
 
 const TARGET_RATE = 16_000
 const DEFAULT_FRAME = 1280 // 80 ms @ 16 kHz — matches speech/wake_word/listener.py
@@ -138,7 +139,7 @@ export async function startClientWakeCapture(options: ClientWakeCaptureOptions):
     throw new Error('getUserMedia unavailable for client wake capture')
   }
 
-  const stream = await navigator.mediaDevices.getUserMedia({
+  const stream = await voiceInput({
     audio: {
       channelCount: 1,
       echoCancellation: true,

@@ -2,6 +2,7 @@ import { atom, type WritableAtom } from 'nanostores'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useI18n } from '@/i18n'
+import type { Captions } from '@/lib/local-voice'
 import { sanitizeTextForSpeech } from '@/lib/speech-text'
 import {
   type LiveAuthFallback,
@@ -60,6 +61,7 @@ interface VoiceLiveConversationOptions {
   /** Hand the running turn what the user said that the voice did not hand off (`session.steer`, a
    *  hidden note: Hermes applies it if it changes the task); false when the turn could not take it. */
   onAside?: (text: string) => Promise<boolean> | boolean
+  captions?: Captions
   onFatalError?: () => void
   /** The session for `mode` would not start (not a microphone error). Return true when the caller
    *  moved the conversation to another engine (or reported the failure itself): the hook then
@@ -133,6 +135,7 @@ export function liveEndedMessage(
  * Hermes. There is no `transcribing` phase: the voice model owns speech.
  */
 export function useVoiceLiveConversation({
+  captions,
   busy,
   enabled,
   mode = 'gpt-live',
@@ -553,6 +556,7 @@ export function useVoiceLiveConversation({
       // transcript once the utterance settles.
       onTranscript: whileCurrent(fragment => {
         if (fragment.speaker !== 'user') {
+          captions?.live(fragment.item, fragment.text)
           spokenLines.voiceSaid(fragment)
 
           return
@@ -574,6 +578,7 @@ export function useVoiceLiveConversation({
         utteranceIdRef.current = utterance
         corrections.userHeard(Boolean(userUtteranceRef.current), Date.now())
         userUtteranceRef.current += fragment.text
+        captions?.heard(userUtteranceRef.current)
 
         // More words after a bare stop phrase: it was an interruption.
         if (stopTimerRef.current) {
@@ -603,7 +608,10 @@ export function useVoiceLiveConversation({
           }
         }, UTTERANCE_SETTLE_MS)
       }),
-      onTranscriptCut: whileCurrent((item, heard) => spokenLines.voiceCut(item, heard)),
+      onTranscriptCut: whileCurrent((item, heard) => {
+        captions?.cut(item, heard)
+        spokenLines.voiceCut(item, heard)
+      }),
       onUserHearing: text => {
         if (sessionRef.current === session) {
           spokenLines.userHearing(text)
@@ -835,6 +843,7 @@ export function useVoiceLiveConversation({
     }
   }, [
     askedCard,
+    captions,
     corrections,
     end,
     finishedNote,

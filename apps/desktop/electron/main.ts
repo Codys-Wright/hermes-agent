@@ -16,6 +16,7 @@ import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
+import { createInterface } from 'node:readline'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 
@@ -378,6 +379,7 @@ import { localProfileIsLive } from './local-profile-liveness'
 import { resolveIpcFileReadPath, resolveMediaStreamFile, resolvePreviewTargetPath } from './local-read-path'
 import { resolveDesktopClientVersion } from './local-runtime-version'
 import { localSkinProfileKey, registerLocalSkinIpc } from './local-skin'
+import { serveVoice } from './local-voice'
 import { ACTIVE_LOG_POLL_MS, planLogRotation, reclaimActiveLogIfOversized } from './log-rotation'
 import type { MacApplicationsGuardResult } from './mac-applications-guard'
 import { resolveMacAppBundle } from './mac-bundle-location'
@@ -1420,7 +1422,7 @@ const BOOT_FAKE_STEP_MS = (() => {
   return Math.max(120, raw)
 })()
 
-const APP_NAME: string = IDENTITY_APP_NAME || process.env.HERMES_DESKTOP_APP_NAME || 'Hermes'
+const APP_NAME: string = process.env.HERMES_DESKTOP_APP_NAME || IDENTITY_APP_NAME || 'Hermes'
 const HUD_WINDOW_TITLE = `${APP_NAME} HUD`
 
 // Native chrome follows the band the renderer draws, from the shell choice in the shared UI
@@ -13427,6 +13429,116 @@ ipcMain.handle('hermes:window:openInTerminal', async (_event, sessionId, opts) =
     return { ok: false, error: errorMessage(error) }
   }
 })
+// v1 intentionally serves just the main chat window, never a pop-out or webview.
+let stopVoiceShare: (() => void) | undefined
+let voiceServer: ReturnType<typeof serveVoice> | undefined
+ipcMain.on('hermes:voice:enable', (event, enabled) => {
+  const win = mainWindow
+  if (
+    process.platform !== 'linux' ||
+    !win ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    return
+  }
+  stopVoiceShare?.()
+  if (enabled !== true) {
+    return
+  }
+  const wc = event.sender
+  const runtime = process.env.HERMES_VOICE_RUNTIME || process.env.XDG_RUNTIME_DIR || ''
+  const shutdown = () => {
+    if (stopVoiceShare !== shutdown) {
+      return
+    }
+    stopVoiceShare = undefined
+    if (!wc.isDestroyed()) {
+      wc.send('hermes:voice:command', { owner: '*', cmd: 'revoke' })
+    }
+    voiceServer?.close()
+    voiceServer = undefined
+    if (!wc.isDestroyed()) {
+      wc.setAudioMuted(false)
+    }
+    monitor.kill()
+    powerMonitor.off('suspend', shutdown)
+    powerMonitor.off('lock-screen', shutdown)
+    wc.off('destroyed', shutdown)
+    wc.off('render-process-gone', shutdown)
+    wc.off('did-start-navigation', navigation)
+  }
+  const navigation = (_event: unknown, _url: string, inPlace: boolean, main: boolean) => {
+    if (main && !inPlace) {
+      shutdown()
+    }
+  }
+  // Electron does not emit lock-screen on Linux. Subscribe before checking initial state.
+  const monitor = spawn(
+    'gdbus',
+    ['monitor', '--session', '--dest', 'org.freedesktop.ScreenSaver', '--object-path', '/ScreenSaver'],
+    { env: { ...process.env, LC_ALL: 'C' } }
+  )
+  stopVoiceShare = shutdown
+  monitor.on('error', shutdown).on('exit', shutdown)
+  createInterface({ input: monitor.stdout }).on('line', line => {
+    if (stopVoiceShare !== shutdown) {
+      return
+    }
+    if (/ActiveChanged.*true|does not have an owner|no longer/.test(line)) {
+      return shutdown()
+    }
+    if (!line.includes('is owned by') || voiceServer) {
+      return
+    }
+    try {
+      const initial = execFileSync(
+        'gdbus',
+        [
+          'call',
+          '--session',
+          '--dest',
+          'org.freedesktop.ScreenSaver',
+          '--object-path',
+          '/ScreenSaver',
+          '--method',
+          'org.freedesktop.ScreenSaver.GetActive'
+        ],
+        { timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }
+      )
+      if (initial.toString().trim() !== '(false,)') {
+        return shutdown()
+      }
+      voiceServer = serveVoice(runtime, command => {
+        if (wc.isDestroyed()) {
+          return
+        }
+        if (command.cmd === 'open') {
+          activateWindow(win)
+        } else {
+          wc.send('hermes:voice:command', command)
+        }
+      })
+      voiceServer.listener.once('error', shutdown)
+    } catch {
+      shutdown()
+    }
+  })
+  wc.once('destroyed', shutdown)
+  wc.once('render-process-gone', shutdown)
+  wc.on('did-start-navigation', navigation)
+  powerMonitor.on('suspend', shutdown)
+  powerMonitor.on('lock-screen', shutdown)
+})
+app.on('before-quit', () => stopVoiceShare?.())
+ipcMain.on('hermes:voice:publish', (event, snapshot) => {
+  if (!voiceServer || event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+    return
+  }
+  event.sender.setAudioMuted(!snapshot.voice)
+  voiceServer.publish(snapshot)
+})
+
 ipcMain.handle('hermes:wake-indicator:get', () => wakeIndicatorController.getState())
 ipcMain.on('hermes:wake-indicator:set', (_event, state) => {
   wakeIndicatorController.setState(state)

@@ -100,6 +100,18 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     toggleMaximize: () => ipcRenderer.send('hermes:window-control', 'toggle-maximize'),
     close: () => ipcRenderer.send('hermes:window-control', 'close')
   },
+  localVoice:
+    process.platform === 'linux'
+      ? {
+          enable: on => ipcRenderer.send('hermes:voice:enable', on),
+          publish: state => ipcRenderer.send('hermes:voice:publish', state),
+          listen: fn => {
+            const listener = (_event, command) => fn(command)
+            ipcRenderer.on('hermes:voice:command', listener)
+            return () => ipcRenderer.removeListener('hermes:voice:command', listener)
+          }
+        }
+      : undefined,
   wakeIndicator: {
     getState: () => ipcRenderer.invoke('hermes:wake-indicator:get'),
     setState: state => ipcRenderer.send('hermes:wake-indicator:set', state),

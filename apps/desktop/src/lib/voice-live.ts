@@ -8,6 +8,7 @@ import {
   resolveOwnerNow
 } from '@/api/client'
 import { hermesApi } from '@/hermes'
+import { capture, voiceInput } from '@/lib/local-voice'
 import { LiveCommentaryQueue } from '@/lib/voice-live-commentary'
 import { LiveUtteranceHold } from '@/lib/voice-live-utterance-hold'
 import { decodeServerEvent, encodeClientEvent, type LiveWireProtocol, parseWireProtocol } from '@/lib/voice-live-wire'
@@ -659,7 +660,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
       }
     })
 
-    const microphone = await navigator.mediaDevices.getUserMedia({
+    const microphone = await voiceInput({
       audio: { autoGainControl: true, echoCancellation: true, noiseSuppression: true }
     })
 
@@ -1030,7 +1031,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
     this.micMuted = muted
 
     for (const track of this.microphone?.getAudioTracks() ?? []) {
-      track.enabled = !muted
+      track.enabled = !muted && capture.allowed
     }
 
     this.send({

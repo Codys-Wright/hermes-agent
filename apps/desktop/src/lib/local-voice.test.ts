@@ -1,0 +1,33 @@
+import { expect, test, vi } from 'vitest'
+
+import { Captions, CaptureGate } from './local-voice'
+
+test.each(['live', 'chained'])('%s: mute stops tracks and fences pending opens', async () => {
+  const gate = new CaptureGate()
+  const track = { enabled: true, stop: vi.fn(), readyState: 'live' }
+  const stream = { getAudioTracks: () => [track] } as unknown as MediaStream
+  await gate.open(async () => stream)
+  const pending = gate.open(async () => stream)
+  gate.close()
+  await expect(pending).rejects.toThrow()
+  expect(track.enabled).toBe(false)
+  expect(track.stop).toHaveBeenCalled()
+  const next = vi.fn(async () => stream)
+  await expect(gate.open(next)).rejects.toThrow()
+  expect(next).not.toHaveBeenCalled()
+})
+
+test('GPT-Live corrections replace the prior caption, chained takes replace hypotheses', () => {
+  const c = new Captions()
+  c.live('one', 'Hello')
+  c.live('one', ' there')
+  expect(c.reply).toBe('Hello there')
+  c.cut('one', 'Hello')
+  expect(c.reply).toBe('Hello')
+  c.heard('check')
+  c.heard('check this')
+  expect(c.transcript).toBe('check this')
+  expect(c.reply).toBe('')
+  c.answer('Done.\nMore detail')
+  expect(c.reply).toBe('Done.')
+})

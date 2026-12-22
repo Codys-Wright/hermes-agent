@@ -1,4 +1,5 @@
 import type { OwnerScope } from '@/api/client'
+import { capture, voiceInput } from '@/lib/local-voice'
 
 import { GeminiCaptionFilter } from './gemini-live-captions'
 import { base64FromBytes, bytesFromBase64, float32ToPcm16, resampleLinear } from './live-pcm'
@@ -624,7 +625,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
   // ── Audio input ─────────────────────────────────────────────────────────────────────────────
 
   private async startMic(): Promise<void> {
-    this.micStream = await navigator.mediaDevices.getUserMedia({
+    this.micStream = await voiceInput({
       audio: {
         autoGainControl: true,
         channelCount: 1,
@@ -1444,7 +1445,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     this.muted = muted
 
     for (const track of this.micStream?.getAudioTracks() ?? []) {
-      track.enabled = !muted
+      track.enabled = !muted && capture.allowed
     }
 
     if (muted) {

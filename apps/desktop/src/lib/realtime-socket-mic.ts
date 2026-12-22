@@ -1,3 +1,4 @@
+import { capture, voiceInput } from './local-voice'
 import { cutMicFrames, openUncancelled } from './voice-talk-over'
 
 /**
@@ -27,7 +28,7 @@ export interface RealtimeMicIO {
 
 /** Open the mic at `rate` Hz, cut into ~100 ms frames. */
 export async function openRealtimeMic(rate: number, io: RealtimeMicIO): Promise<RealtimeMic> {
-  const cancelled = await navigator.mediaDevices.getUserMedia({ audio: CANCELLED })
+  const cancelled = await voiceInput({ audio: CANCELLED })
   const streams = [cancelled]
   let context: AudioContext | null = null
   let node: ScriptProcessorNode | null = null
@@ -49,7 +50,7 @@ export async function openRealtimeMic(rate: number, io: RealtimeMicIO): Promise<
 
       for (const stream of streams) {
         for (const track of stream.getAudioTracks()) {
-          track.enabled = !next
+          track.enabled = !next && capture.allowed
         }
       }
     }

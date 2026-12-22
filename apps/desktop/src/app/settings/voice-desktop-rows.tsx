@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react'
 
 import { useI18n } from '@/i18n'
+import { $localVoice, setLocalVoice } from '@/store/local-voice'
 import { $autoSpeakReplies, setAutoSpeakReplies } from '@/store/voice-prefs'
 
 import { ListRow, ToggleRow } from './primitives'
@@ -23,6 +24,7 @@ const ALL_ROWS: readonly VoiceDesktopRow[] = ['readAloud', 'recordingShortcut']
 export function VoiceDesktopRows({ subpage }: { subpage?: string }) {
   const { t } = useI18n()
   const c = t.settings.config
+  const sharing = useStore($localVoice)
   const readAloud = useStore($autoSpeakReplies)
   const rows = subpage === undefined ? ALL_ROWS : (ROWS_BY_SUBPAGE[subpage] ?? [])
 
@@ -41,6 +43,14 @@ export function VoiceDesktopRows({ subpage }: { subpage?: string }) {
           description={c.desktopReadAloudDesc}
           label={c.desktopReadAloudTitle}
           onChange={on => void setAutoSpeakReplies(on)}
+        />
+      )}
+      {rows.includes('recordingShortcut') && window.hermesDesktop?.localVoice && (
+        <ToggleRow
+          checked={sharing}
+          description="Apps running as you can read captions and control your main window’s mic and call. Input stops after 60 seconds or on disconnect."
+          label="Share voice with local apps"
+          onChange={setLocalVoice}
         />
       )}
       {rows.includes('recordingShortcut') && (

@@ -2,6 +2,7 @@ import { atom, type WritableAtom } from 'nanostores'
 import { useEffect, useRef, useState } from 'react'
 
 import { hostHas } from '@/lib/host-capabilities'
+import { voiceInput } from '@/lib/local-voice'
 import { closeMeterContext, meterContextsClosed } from '@/lib/mic-meter-context'
 import { startVoiceLevelMeter } from '@/lib/voice-level-meter'
 import { createSharedMic, type SharedMic } from '@/lib/voice-shared-mic'
@@ -155,7 +156,7 @@ export async function openSharedMic(
   let stream: MediaStream
 
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    stream = await voiceInput({
       audio: { echoCancellation: true, noiseSuppression: true }
     })
   } catch (error) {
@@ -467,7 +468,7 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
     let stream: MediaStream
 
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      stream = await voiceInput({
         audio: { echoCancellation: true, noiseSuppression: true }
       })
     } catch (error) {

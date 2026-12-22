@@ -7,6 +7,7 @@ import type { CloudMachinesBridge } from '../electron/cloud-machines-types'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { GatewayServiceBridge } from '../electron/gateway-service-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
+import type { Command as VoiceCommand, Snapshot as VoiceSnapshot } from '../electron/local-voice'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
 import type { KeepAwakeMode } from '../electron/power-save'
@@ -153,6 +154,11 @@ declare global {
         minimize: () => void
         toggleMaximize: () => void
         close: () => void
+      }
+      localVoice?: {
+        enable: (on: boolean) => void
+        publish: (state: VoiceSnapshot) => void
+        listen: (fn: (command: VoiceCommand) => void) => () => void
       }
       wakeIndicator?: {
         getState: () => Promise<WakeIndicatorState>

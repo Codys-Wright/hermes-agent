@@ -134,6 +134,9 @@ export function createStaleGatewayRestarter(
   const restarts = new Map<string, { done: boolean; promise: Promise<void> }>()
 
   return async (endpoint, stale) => {
+    // A separately packaged UI can have a different revision with the same backend.
+    // Only bypass automatic SHA-based replacement, never protocol checks or manual restart.
+    if (process.env.HERMES_DESKTOP_ATTACH_AS_IS === '1') {return null}
     const key = `${gatewayOwnerProfile(endpoint)}\n${stale.gateway}\n${stale.client}`.toLowerCase()
     const pending = restarts.get(key)
 

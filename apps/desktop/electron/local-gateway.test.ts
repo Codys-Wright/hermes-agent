@@ -321,6 +321,20 @@ test('a redial whose re-ensure comes back without a gateway endpoint names that,
   expect(mint).toHaveBeenCalledTimes(1)
 })
 
+test('a desktop-only build can attach to a ready owner without replacing it', async () => {
+  const { createStaleGatewayRestarter } = await import('./local-gateway')
+  vi.stubEnv('HERMES_DESKTOP_ATTACH_AS_IS', '1')
+  try {
+    const restart = vi.fn(async () => {})
+    const attach = createStaleGatewayRestarter(restart, () => {})
+    const endpoint = { profile_id: '/h', instance_id: 'old', authority_epoch: 1, runtime_protocol: 1, api_origin: 'http://127.0.0.1:1234', capabilities: ['session-authority-v1'], supervisor: 'none', code_sha: 'old' }
+    await ensureLocalGateway(async () => ({ code: 0, stdout: JSON.stringify({ state: 'ready', endpoint, client_code_sha: 'new' }) }), undefined, attach)
+    expect(restart).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
 test('a ready owner running other code than this Hermes is restarted once, then re-ensured', async () => {
   // After `hermes update` the live gateway still serves the old code and answers model calls
   // 503 "Restart required"; attaching to it on every dial pinned the user to it forever.

@@ -10,6 +10,9 @@ export interface Snapshot {
   mic: boolean
   thread: boolean
   voice: boolean
+  active?: boolean
+  agent?: string
+  engine?: string
   transcript: string
   reply: string
   tool: string
@@ -64,7 +67,24 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
     if (!peer || !subscribed || !state || peer.writableNeedDrain) {
       return
     }
-    const line = JSON.stringify({ ...state, seq: ++seq, v: 1 }) + '\n'
+    // Keep the newest words of both speakers. Count escaped UTF-8 bytes, not
+    // JS characters: even a short caption can exceed the wire limit.
+    const frame = { ...state, seq: ++seq, v: 1 }
+    let line = JSON.stringify(frame) + '\n'
+    if (Buffer.byteLength(line) > 8192) {
+      const base = JSON.stringify({ ...frame, transcript: '', reply: '' }) + '\n'
+      const budget = Math.floor((8192 - Buffer.byteLength(base)) / 2)
+      for (const key of ['transcript', 'reply'] as const) {
+        const chars = Array.from(frame[key])
+        let remaining = budget
+        let i = chars.length
+        while (i && (remaining -= Buffer.byteLength(JSON.stringify(chars[i - 1])) - 2) >= 0) {
+          i--
+        }
+        frame[key] = chars.slice(i).join('')
+      }
+      line = JSON.stringify(frame) + '\n'
+    }
     if (Buffer.byteLength(line) <= 8192) {
       peer.write(line)
     } else {

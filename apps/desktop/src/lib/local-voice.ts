@@ -115,13 +115,12 @@ export class Captions {
   private item?: string
   private until = 0
   heard(text: string) {
-    this.transcript = text.slice(-320)
+    this.transcript = text.slice(-4096)
     this.reply = this.error = ''
     this.item = undefined
   }
   answer(text: string) {
-    this.reply = text.trimStart().split(/\r?\n/)[0].slice(0, 180)
-    this.transcript = ''
+    this.reply = text.trimStart().slice(-4096)
     this.until = Date.now() + 15000
   }
   live(item: string | undefined, text: string) {

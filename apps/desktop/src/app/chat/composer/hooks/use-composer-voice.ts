@@ -30,6 +30,7 @@ import { $voiceConversationStartRequest, isFreshDraftScope, takeVoiceConversatio
 import { resetBrowseState } from '@/store/composer-input-history'
 import { recordFeatureUse } from '@/store/desktop-metrics'
 import { notify, notifyError } from '@/store/notifications'
+import { $activeProfile } from '@/store/profile'
 import { requestRoute } from '@/store/recovery-requests'
 import { $todosBySession } from '@/store/todos'
 import {
@@ -777,6 +778,8 @@ export function useComposerVoice({
     scope: String(shareScope.current.generation),
     active: voiceConversationActive,
     live: liveEngineActive,
+    engine: activeLiveMode ?? 'voice-chat',
+    agent: $activeProfile.get() || 'default',
     thread: Boolean(sessionId),
     disabled,
     start: startCall,

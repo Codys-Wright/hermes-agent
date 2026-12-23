@@ -14,6 +14,8 @@ interface View {
   scope: string | null
   active: boolean
   live: boolean
+  engine?: string
+  agent?: string
   thread: boolean
   disabled: boolean
   start: () => void
@@ -116,7 +118,10 @@ export function useLocalVoice(view: View) {
               : active
                 ? call.status
                 : 'idle',
-        transcript: active ? (words || captions.transcript).slice(-320) : '',
+        active,
+        engine: active || captions.reply ? current.engine : undefined,
+        agent: active || captions.reply ? current.agent?.slice(0, 80) : undefined,
+        transcript: active || captions.reply ? (words || captions.transcript).slice(-4096) : '',
         reply: captions.reply,
         error: captions.error,
         tool: tool.slice(0, 80)

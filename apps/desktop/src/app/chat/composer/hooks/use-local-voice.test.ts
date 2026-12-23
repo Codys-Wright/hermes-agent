@@ -53,6 +53,8 @@ test.each([true, false])('live=%s: share one call, gate audio, invalidate owners
     scope: 'a',
     active: false,
     live,
+    engine: live ? 'gpt-live' : 'voice-chat',
+    agent: 'atlas',
     thread: true,
     disabled: false,
     start,
@@ -72,7 +74,9 @@ test.each([true, false])('live=%s: share one call, gate audio, invalidate owners
     await capture.open(async () => ({ getAudioTracks: () => [track] }) as unknown as MediaStream)
     hook.rerender({ ...view, active: true })
     vi.advanceTimersByTime(130)
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ mic: true, transcript: 'partial' }))
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mic: true, transcript: 'partial', engine: view.engine, agent: 'atlas', active: true })
+    )
     send({ owner, cmd: 'ptt', value: false })
     expect(call.stopTurn).toHaveBeenCalledTimes(live ? 0 : 1)
     expect(track.enabled).toBe(false)

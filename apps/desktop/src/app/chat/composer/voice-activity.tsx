@@ -6,7 +6,7 @@ import { FadeScroll } from '@/components/ui/fade-scroll'
 import { useI18n } from '@/i18n'
 import { iconSize, Loader2, Mic, Volume2, VolumeX } from '@/lib/icons'
 import { cn } from '@/lib/utils'
-import { stopVoicePlayback } from '@/lib/voice-playback'
+import { elementMeters, stopVoicePlayback } from '@/lib/voice-playback'
 import { $voicePlayback } from '@/store/voice-playback'
 
 import type { VoiceActivityState } from './types'
@@ -88,6 +88,7 @@ function getElementAnalyser(audioElement: HTMLAudioElement): ElementAnalyser | n
     analyser.connect(context.destination)
     entry = { analyser }
     elementAnalysers.set(audioElement, entry)
+    elementMeters.set(audioElement, analyser)
   }
 
   void playbackAudioContext?.resume()

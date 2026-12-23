@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react'
 
 import { useI18n } from '@/i18n'
-import { $localVoice, setLocalVoice } from '@/store/local-voice'
+import { $localVoice, $longPause, setLocalVoice, setLongPause } from '@/store/local-voice'
 import { $autoSpeakReplies, setAutoSpeakReplies } from '@/store/voice-prefs'
 
 import { ListRow, ToggleRow } from './primitives'
@@ -25,6 +25,7 @@ export function VoiceDesktopRows({ subpage }: { subpage?: string }) {
   const { t } = useI18n()
   const c = t.settings.config
   const sharing = useStore($localVoice)
+  const longPause = useStore($longPause)
   const readAloud = useStore($autoSpeakReplies)
   const rows = subpage === undefined ? ALL_ROWS : (ROWS_BY_SUBPAGE[subpage] ?? [])
 
@@ -48,9 +49,17 @@ export function VoiceDesktopRows({ subpage }: { subpage?: string }) {
       {rows.includes('recordingShortcut') && window.hermesDesktop?.localVoice && (
         <ToggleRow
           checked={sharing}
-          description="Apps running as you can read captions and control your main window’s mic and call. A held push-to-talk press stops after 60 seconds."
+          description="Local viewers can read captions, replies and audio levels. One app running as you can control the mic and call. A held push-to-talk press stops after 60 seconds."
           label="Share voice with local apps"
           onChange={setLocalVoice}
+        />
+      )}
+      {rows.includes('recordingShortcut') && sharing && (
+        <ToggleRow
+          checked={longPause}
+          description="Wait one extra second for more words before Voice Chat sends a turn or GPT-Live hands it to Hermes. Does not delay GPT-Live’s own speech."
+          label="Allow longer pauses"
+          onChange={setLongPause}
         />
       )}
       {rows.includes('recordingShortcut') && (

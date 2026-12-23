@@ -1,0 +1,15 @@
+{"mode":"ptt","state":"idle","active":false,"mic":false,"muted":false,"voice":true,"thread":true,"agent":"Atlas","transcript":"","reply":"","tool":"","error":"","v":1,"type":"snapshot","seq":1}
+{"mode":"conversation","state":"listening","active":true,"mic":true,"muted":false,"voice":true,"thread":true,"agent":"Atlas","transcript":"","reply":"","tool":"","error":"","engine":"voice-chat","v":1,"type":"snapshot","seq":2}
+{"v":1,"type":"levels","mic":0.12,"assistant":0}
+{"mode":"conversation","state":"listening","active":true,"mic":true,"muted":false,"voice":true,"thread":true,"agent":"Atlas","transcript":"Find the","reply":"","tool":"","error":"","engine":"voice-chat","v":1,"type":"snapshot","seq":3}
+{"v":1,"type":"levels","mic":0.61,"assistant":0}
+{"v":1,"type":"levels","mic":0.27,"assistant":0}
+{"mode":"conversation","state":"listening","active":true,"mic":true,"muted":false,"voice":true,"thread":true,"agent":"Atlas","transcript":"Find the blue kite.","reply":"","tool":"","error":"","engine":"voice-chat","v":1,"type":"snapshot","seq":4}
+{"v":1,"type":"levels","mic":0.04,"assistant":0}
+{"mode":"conversation","state":"working","active":true,"mic":false,"muted":true,"voice":true,"thread":true,"agent":"Atlas","transcript":"Find the blue kite.","reply":"","tool":"","error":"","engine":"voice-chat","working":true,"v":1,"type":"snapshot","seq":5}
+{"v":1,"type":"levels","mic":0,"assistant":0}
+{"mode":"conversation","state":"speaking","active":true,"mic":false,"muted":true,"voice":true,"thread":true,"agent":"Atlas","transcript":"Find the blue kite.","reply":"The blue kite is in the shed.","tool":"","error":"","engine":"voice-chat","working":false,"result":true,"v":1,"type":"snapshot","seq":6}
+{"v":1,"type":"levels","mic":0,"assistant":0.46}
+{"v":1,"type":"levels","mic":0,"assistant":0.72}
+{"v":1,"type":"levels","mic":0,"assistant":0.05}
+{"mode":"ptt","state":"idle","active":false,"mic":false,"muted":false,"voice":true,"thread":true,"agent":"Atlas","transcript":"","reply":"The blue kite is in the shed.","tool":"","error":"","engine":"voice-chat","working":false,"result":true,"v":1,"type":"snapshot","seq":7}

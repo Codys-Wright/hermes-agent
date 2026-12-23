@@ -13552,6 +13552,11 @@ ipcMain.on('hermes:voice:enable', (event, enabled) => {
   powerMonitor.on('unlock-screen', refresh)
 })
 app.on('before-quit', () => stopVoiceShare?.())
+ipcMain.on('hermes:voice:levels', (event, owner, mic, assistant) => {
+  if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame) {
+    voiceServer?.levels(owner, mic, assistant)
+  }
+})
 ipcMain.on('hermes:voice:publish', (event, snapshot) => {
   if (!voiceServer || event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
     return

@@ -32,8 +32,10 @@ function mount(live = true) {
   vi.useFakeTimers()
   let receive!: (c: Command) => void
   let snapshot!: Snapshot
+  const levels = vi.fn()
   vi.stubGlobal('hermesDesktop', {
     localVoice: {
+      levels,
       enable: vi.fn(),
       publish: (s: Snapshot) => {
         snapshot = s
@@ -77,8 +79,31 @@ function mount(live = true) {
   }
   const send = (cmd: Command['cmd'], value?: Command['value']) =>
     receive({ owner: snapshot.owner, cmd, value, task: snapshot.task })
-  return { view, tick, send }
+  return { view, tick, send, levels }
 }
+
+test.each([true, false])('live=%s: active levels only; mute clamps the mic, not the assistant', async live => {
+  const { view, tick, send, levels } = mount(live)
+  tick(1000)
+  expect(levels).not.toHaveBeenCalled()
+  send('mode', 'conversation')
+  await capture.open(
+    async () =>
+      ({ getAudioTracks: () => [{ enabled: true, readyState: 'live', stop: vi.fn() }] }) as unknown as MediaStream
+  )
+  Object.assign(view.conversation, { micReading: () => 0.25, assistantLevel: () => 0.73 })
+  view.active = true
+  tick(1000)
+  expect(levels).toHaveBeenCalledTimes(25)
+  expect(levels).toHaveBeenLastCalledWith(expect.any(String), 0.25, 0.73)
+  send('mute', true)
+  tick(80)
+  expect(levels).toHaveBeenLastCalledWith(expect.any(String), 0, 0.73)
+  send('hangup')
+  levels.mockClear()
+  tick(500)
+  expect(levels).not.toHaveBeenCalled()
+})
 
 test.each(['idle', 'held', 'call', 'off'])(
   'shell restart from %s fences capture and never restores Talk',

@@ -14,6 +14,22 @@ function deferred() {
 }
 
 describe('live words owner', () => {
+  it('adds a second to the batch endpoint only when longer pauses are requested', async () => {
+    const prefs = await import('@/store/local-voice')
+    const { capture } = await import('@/lib/local-voice')
+    const take = createConversationListener(() => false).beginTake(owner)
+    const base = take.holdMs()
+    try {
+      prefs.$longPause.set(true)
+      expect(take.holdMs()).toBe(base)
+      capture.sharing = true
+      expect(take.holdMs()).toBe(base + 1000)
+    } finally {
+      capture.sharing = false
+      prefs.$longPause.set(false)
+      take.cancel()
+    }
+  })
   it("an ended call's late transcript never clears the next call's words", async () => {
     const listener = createConversationListener(() => false)
     const old = listener.beginTake(owner)

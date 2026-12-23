@@ -65,6 +65,7 @@ function rig() {
         disconnect: () => undefined,
         fftSize: 512,
         frequencyBinCount: 256,
+        getFloatTimeDomainData: (buffer: Float32Array) => buffer.fill(remote.peak / 128),
         getByteTimeDomainData: (buffer: Uint8Array) => buffer.fill(128 + remote.peak)
       }
     }
@@ -149,6 +150,19 @@ afterEach(() => {
 })
 
 describe('GPT-Live talk-over', () => {
+  it('meters the remote waveform, not a fixed speaking hint', async () => {
+    const { session, remote } = await playingCall(0)
+    Object.defineProperty(session.audio, 'paused', { value: false })
+    remote.peak = 0
+    expect(session.assistantLevel()).toBe(0)
+    remote.peak = 5
+    const quieter = session.assistantLevel()
+    expect(quieter).toBeGreaterThan(0)
+    remote.peak = 20
+    expect(session.assistantLevel()).toBeGreaterThan(quieter!)
+    session.audio.muted = true
+    expect(session.assistantLevel()).toBe(0)
+  })
   it('over headphones the reply is muted ~200 ms into talk-over and heard again after a cough', async () => {
     const { session, step } = await playingCall(0)
 

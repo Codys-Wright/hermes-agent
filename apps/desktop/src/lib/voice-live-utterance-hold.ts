@@ -1,6 +1,7 @@
 import type { LiveTranscriptFragment, VoiceLiveDelegationOptions } from '@/lib/voice-live'
 import { promisesWork } from '@/lib/voice-live-promise'
 import { isVoiceRequestWords } from '@/lib/voice-stop-word'
+import { extraPauseMs } from '@/store/local-voice'
 
 /** Quiet after the user's last transcript fragment before their utterance counts as finished:
  *  GPT-Live opens a delegation for it within ~0.5 s when it hands it off at all. */
@@ -10,7 +11,7 @@ const ASIDE_SETTLE_MS = 1_500
  *  talking is held until no words of theirs have arrived for this long (the words after a pause
  *  arrive ~0.5 s after they are said), and what they add joins its request; the hold, not the aside
  *  settle, closes that utterance. The voice's own spoken acknowledgement is not held. */
-const DELEGATION_SETTLE_MS = 1_500
+const delegationSettleMs = () => 1_500 + extraPauseMs()
 const DELEGATION_HOLD_MAX_MS = 8_000
 /** GPT-Live opens its delegation within ~1-5 s of its hand-off line (live takes). A line that
  *  promised work and is followed by this much quiet with no delegation was never handed off. */
@@ -164,7 +165,7 @@ export class LiveUtteranceHold {
         this.unclaimed = utterance
         this.armRecovery()
       }
-    }, ASIDE_SETTLE_MS)
+    }, ASIDE_SETTLE_MS + extraPauseMs())
   }
 
   /** The voice's own words (never text it was handed to read). */
@@ -250,7 +251,7 @@ export class LiveUtteranceHold {
 
     if (held) {
       held.id = id
-    } else if (now - this.lastUserAt < DELEGATION_SETTLE_MS) {
+    } else if (now - this.lastUserAt < delegationSettleMs()) {
       this.heldDelegation = { id, since: now, timer: 0, utterance: this.utteranceId }
     } else {
       this.openDelegation(id, this.host.contextWindow())
@@ -286,20 +287,23 @@ export class LiveUtteranceHold {
 
     window.clearTimeout(held.timer)
     const now = Date.now()
-    const wait = Math.min(DELEGATION_SETTLE_MS - (now - this.lastUserAt), DELEGATION_HOLD_MAX_MS - (now - held.since))
+    const wait = Math.min(delegationSettleMs() - (now - this.lastUserAt), DELEGATION_HOLD_MAX_MS - (now - held.since))
 
-    held.timer = window.setTimeout(() => {
-      const at = Date.now()
+    held.timer = window.setTimeout(
+      () => {
+        const at = Date.now()
 
-      if (at - this.lastUserAt < DELEGATION_SETTLE_MS && at - held.since < DELEGATION_HOLD_MAX_MS) {
-        this.armDelegationHold()
+        if (at - this.lastUserAt < delegationSettleMs() && at - held.since < DELEGATION_HOLD_MAX_MS) {
+          this.armDelegationHold()
 
-        return
-      }
+          return
+        }
 
-      this.heldDelegation = null
-      this.openDelegation(held.id, requestContext(this.host.contextWindow(), held.utterance))
-    }, Math.max(0, wait))
+        this.heldDelegation = null
+        this.openDelegation(held.id, requestContext(this.host.contextWindow(), held.utterance))
+      },
+      Math.max(0, wait)
+    )
   }
 
   /** The delegation owns what the user just said: words after it are a new utterance. */

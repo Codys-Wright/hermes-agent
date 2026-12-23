@@ -25,6 +25,8 @@ interface View {
     status: string
     muted: boolean
     wordsStore: { get(): string }
+    micReading?: () => number | null
+    assistantLevel?: () => number | null
     toggleMute(): void
     stopTurn(): void
   }
@@ -328,8 +330,17 @@ export function useLocalVoice(view: View) {
       publish()
     })
     const timer = window.setInterval(publish, 120)
+    const meter = window.setInterval(() => {
+      const { active, conversation: call } = latest.current
+      if (!active || closing || capture.revoked || capture.locked || !api.levels) {
+        return
+      }
+      const mic = muted || call.muted || !capture.allowed || !capture.live ? 0 : (call.micReading?.() ?? null)
+      api.levels(owner, mic, voice ? (call.assistantLevel?.() ?? null) : 0)
+    }, 40)
     publish()
     return () => {
+      clearInterval(meter)
       clearInterval(timer)
       unlisten()
       detached = true

@@ -22,6 +22,7 @@ type BrowserAudioContext = typeof AudioContext
 export type MicLevelListener = (level: number, audioTimeMs: number, isCurrent: boolean) => void
 
 export interface SharedMic {
+  reading?: () => number | null
   readonly stream: MediaStream
   /** PCM rate of `onPcm` chunks (the context's rate); 0 when there is no context. */
   readonly sampleRate: number
@@ -80,6 +81,7 @@ function trackEchoCancellation(stream: MediaStream): boolean {
 /** Build the shared graph on an already-open capture stream. Resolves once
  *  the level worklet runs (or failed: `failed` says which); never rejects. */
 export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTalkOver): Promise<SharedMic> {
+  let latestLevel: number | null = null
   const levelListeners = new Set<MicLevelListener>()
   const pcmListeners = new Set<(chunk: ArrayBuffer) => void>()
   const failureListeners = new Set<() => void>()
@@ -143,7 +145,12 @@ export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTa
       const meter = startVoiceLevelMeter(
         audioContext,
         source,
-        (level, audioTimeMs, isCurrent) => levelListeners.forEach(listener => listener(level, audioTimeMs, isCurrent)),
+        (level, audioTimeMs, isCurrent) => {
+          if (isCurrent) {
+            latestLevel = level
+          }
+          levelListeners.forEach(listener => listener(level, audioTimeMs, isCurrent))
+        },
         fail
       )
 
@@ -219,6 +226,7 @@ export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTa
       return failed || captureEnded(stream)
     },
     audioTimeMs: () => (context?.currentTime ?? 0) * 1_000,
+    reading: () => (failed || released ? null : latestLevel),
     onLevel: subscribe(levelListeners),
     onPcm: subscribe(pcmListeners),
     onFailure: subscribe(failureListeners),

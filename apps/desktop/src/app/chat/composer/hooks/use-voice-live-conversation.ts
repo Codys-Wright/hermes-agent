@@ -20,6 +20,7 @@ import { replySentences, SpokenLedger, unheardAnswerContext } from '@/lib/voice-
 import { voiceFinishedNote, voiceProgressNote, type VoiceTurnProgress } from '@/lib/voice-progress'
 import { capSpokenReply, cutReplyClosing } from '@/lib/voice-reply-length'
 import { isVoiceStatusQuestion, isVoiceStopCommand, withoutStatusQuestions } from '@/lib/voice-stop-word'
+import { extraPauseMs } from '@/store/local-voice'
 import { notify, notifyError } from '@/store/notifications'
 import type { VoicePrompts } from '@/store/voice-prompts'
 import type { VoiceSpokenLineSink } from '@/store/voice-spoken-lines'
@@ -594,26 +595,30 @@ export function useVoiceLiveConversation({
           window.clearTimeout(utteranceTimerRef.current)
         }
 
-        utteranceTimerRef.current = window.setTimeout(() => {
-          utteranceTimerRef.current = null
-          const utterance = userUtteranceRef.current
-          userUtteranceRef.current = ''
-          if (!isVoiceStopCommand(utterance)) {
-            void askedCard.claim(utteranceIdRef.current, utterance)
-            return
-          }
+        utteranceTimerRef.current = window.setTimeout(
+          () => {
+            utteranceTimerRef.current = null
+            const utterance = userUtteranceRef.current
+            userUtteranceRef.current = ''
+            if (!isVoiceStopCommand(utterance)) {
+              void askedCard.claim(utteranceIdRef.current, utterance)
+              return
+            }
 
-          if (sessionRef.current === session) {
-            stopTimerRef.current = window.setTimeout(() => {
-              stopTimerRef.current = null
+            if (sessionRef.current === session) {
+              stopTimerRef.current = window.setTimeout(() => {
+                stopTimerRef.current = null
 
-              if (sessionRef.current === session) {
-                void end()
-                latest.current.onStopWord?.()
-              }
-            }, STOP_FOLLOW_UP_MS)
-          }
-        }, UTTERANCE_SETTLE_MS)
+                if (sessionRef.current === session) {
+                  void end()
+                  latest.current.onStopWord?.()
+                }
+              }, STOP_FOLLOW_UP_MS)
+            }
+          },
+          UTTERANCE_SETTLE_MS +
+            (modeRef.current === 'gpt-live' && !isVoiceStopCommand(userUtteranceRef.current) ? extraPauseMs() : 0)
+        )
       }),
       onTranscriptCut: whileCurrent((item, heard) => {
         captions?.cut(item, heard)
@@ -1107,6 +1112,8 @@ export function useVoiceLiveConversation({
     end,
     levelStore,
     micLevelStore: micFeed.level,
+    micReading: micFeed.reading,
+    assistantLevel: () => sessionRef.current?.assistantLevel?.() ?? null,
     muted,
     start,
     status,

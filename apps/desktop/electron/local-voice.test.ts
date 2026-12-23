@@ -8,6 +8,76 @@ import { expect, test, vi } from 'vitest'
 
 import { serveVoice } from './local-voice'
 
+test('viewers cannot control, take over or revoke the call; levels are separate and gated', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-'))
+  const send = vi.fn()
+  const server = serveVoice(dir, send)
+  try {
+    await once(server.listener, 'listening')
+    const path = join(dir, 'hermes', 'voice-ro.sock')
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+    const view = connect(path)
+    const pill = connect(server.path)
+    const state = {
+      owner: 'a',
+      mode: 'conversation' as const,
+      active: true,
+      mic: true,
+      voice: true,
+      muted: false,
+      thread: true,
+      state: 'listening',
+      tool: '',
+      error: '',
+      transcript: 'test',
+      reply: ''
+    }
+    await once(view, 'connect')
+    server.publish(state)
+    expect(JSON.parse(String((await once(view, 'data'))[0]))).toMatchObject({ type: 'snapshot', transcript: 'test' })
+    pill.write('{"v":1,"cmd":"subscribe"}\n')
+    await once(pill, 'data')
+    send.mockClear()
+    const peers = Array.from({ length: 3 }, () => connect(path))
+    await Promise.all(peers.map(s => once(s, 'data')))
+    const extra = connect(path)
+    await once(extra, 'close')
+    peers[0].write('{"v":1,"owner":"a","cmd":"cancel"}\n')
+    await once(peers[0], 'close')
+    peers[1].destroy()
+    peers[2].pause()
+    const received = vi.fn()
+    pill.on('data', received)
+    server.levels('old', 1, 1)
+    server.levels('a', 0.25, 0.5)
+    expect(JSON.parse(String((await once(view, 'data'))[0]))).toEqual({
+      v: 1,
+      type: 'levels',
+      mic: 0.25,
+      assistant: 0.5
+    })
+    expect(received).not.toHaveBeenCalled()
+    server.publish({ ...state, muted: true })
+    await once(view, 'data')
+    server.levels('a', 1, 0.8)
+    expect(JSON.parse(String((await once(view, 'data'))[0])).mic).toBe(0)
+    server.publish({ ...state, active: false })
+    await once(view, 'data')
+    server.levels('a', 1, 1)
+    server.publish(state)
+    expect(JSON.parse(String((await once(view, 'data'))[0])).type).toBe('snapshot')
+    expect(send).not.toHaveBeenCalled()
+    pill.write('{"v":1,"owner":"a","cmd":"hangup"}\n')
+    await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith({ owner: 'a', cmd: 'hangup' }))
+    view.destroy()
+    peers[2].destroy()
+    pill.destroy()
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test.each(['conversation', 'wake'] as const)('%s mic snapshots never time out', async mode => {
   const dir = mkdtempSync(join(tmpdir(), 'voice-'))
   const send = vi.fn()
@@ -32,6 +102,53 @@ test.each(['conversation', 'wake'] as const)('%s mic snapshots never time out', 
     expect(send).not.toHaveBeenCalled()
   } finally {
     vi.useRealTimers()
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a stalled reader is evicted without delaying a healthy viewer or revoking capture', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-'))
+  const send = vi.fn()
+  const server = serveVoice(dir, send)
+  try {
+    await once(server.listener, 'listening')
+    const path = join(dir, 'hermes', 'voice-ro.sock')
+    const stalled = connect(path)
+    stalled.pause()
+    const fast = connect(path)
+    await once(fast, 'connect')
+    const base = {
+      owner: 'a',
+      mode: 'conversation' as const,
+      active: true,
+      mic: true,
+      voice: true,
+      muted: false,
+      thread: true,
+      state: 'listening',
+      tool: '',
+      error: '',
+      transcript: 'demo',
+      reply: ''
+    }
+    let bytes = 0
+    fast.on('data', chunk => {
+      bytes += chunk.length
+    })
+    for (let n = 0; n < 4; n++) {
+      server.publish({ ...base, reply: 'x'.repeat(700000) })
+      await vi.waitFor(() => expect(bytes).toBeGreaterThan((n + 1) * 700000))
+    }
+    await new Promise(resolve => setTimeout(resolve, 1200))
+    const closed = once(stalled, 'close')
+    stalled.resume()
+    await closed
+    server.publish(base)
+    expect(JSON.parse(String((await once(fast, 'data'))[0])).transcript).toBe('demo')
+    expect(send).not.toHaveBeenCalled()
+    fast.destroy()
+  } finally {
     server.close()
     rmSync(dir, { recursive: true, force: true })
   }

@@ -18,12 +18,14 @@ import {
   type SpeechStreamSession,
   startSpeechStream,
   stopVoicePlayback,
-  takeVoicePlaybackInterrupted
+  takeVoicePlaybackInterrupted,
+  voicePlaybackLevel
 } from '@/lib/voice-playback'
 import { clearVoiceSpeechFailure, reportVoiceSpeechUnavailable } from '@/lib/voice-speech-failure'
 import { isVoiceStopCommand, isVoiceTaskCancel } from '@/lib/voice-stop-word'
 import { createVoiceTurnClock, type VoiceTurnClock } from '@/lib/voice-timing'
 import { isTtsEcho, MIN_FRAGMENT_LENGTH_FOR_ECHO } from '@/lib/voice-tts-echo'
+import { extraPauseMs } from '@/store/local-voice'
 import { notify, notifyError } from '@/store/notifications'
 import { $voicePlayback } from '@/store/voice-playback'
 import { $bargeInEnabled, $bargeInThresholdMultiplier, $voiceSilenceMs } from '@/store/voice-prefs'
@@ -1098,7 +1100,7 @@ export function useVoiceConversation({
       thresholdMultiplier: $bargeInThresholdMultiplier.get(),
       // Tap the conversation's mic instead of opening a second capture stream.
       mic: listener.currentMic(),
-      silenceMs: () => bargeTakeRef.current?.holdMs() ?? $voiceSilenceMs.get(),
+      silenceMs: () => bargeTakeRef.current?.holdMs() ?? $voiceSilenceMs.get() + extraPauseMs(),
       // The mic heard the user over the reply: mute it now, ahead of the barge-in confirming.
       silencePlayback: silenced => silenceVoicePlayback(silenced),
       onSpeech: duringPlayback => {
@@ -1743,5 +1745,16 @@ export function useVoiceConversation({
     wasEnabledRef.current = enabled
   }, [enabled, end, start])
 
-  return { end, levelStore, liveTranscript: listener.liveTranscript, muted, start, status, stopTurn, toggleMute }
+  return {
+    end,
+    levelStore,
+    liveTranscript: listener.liveTranscript,
+    muted,
+    start,
+    status,
+    stopTurn,
+    toggleMute,
+    micReading: () => listener.currentMic()?.reading?.() ?? null,
+    assistantLevel: () => voicePlaybackLevel()
+  }
 }

@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       ? {
           enable: on => ipcRenderer.send('hermes:voice:enable', on),
           publish: state => ipcRenderer.send('hermes:voice:publish', state),
+          levels: (owner, mic, assistant) => ipcRenderer.send('hermes:voice:levels', owner, mic, assistant),
           listen: fn => {
             const listener = (_event, command) => fn(command)
             ipcRenderer.on('hermes:voice:command', listener)

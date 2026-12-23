@@ -12,6 +12,7 @@ import { atom, type ReadableAtom, type WritableAtom } from 'nanostores'
 import { type MicLevelTap, openMicLevelTap } from '@/lib/voice-mic-level-tap'
 
 export interface LiveMicFeed {
+  reading: () => number | null
   readonly level: ReadableAtom<number>
   readonly words: WritableAtom<string>
   /** The call's capture opened: read its loudness (a previous capture's reading stops). */
@@ -32,6 +33,7 @@ export function createLiveMicFeed(openTap: typeof openMicLevelTap = openMicLevel
   }
 
   return {
+    reading: () => tap?.read?.() ?? null,
     attach: stream => {
       stopTap()
       tap = openTap(stream, value => level.set(value))

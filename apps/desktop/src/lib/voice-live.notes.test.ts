@@ -232,6 +232,36 @@ describe('GPT-Live corrections it keeps to itself', () => {
 })
 
 describe('GPT-Live delegating at a pause mid-request', () => {
+  it('the optional longer pause joins a resumed thought after two seconds exactly once', async () => {
+    vi.useFakeTimers()
+    const prefs = await import('@/store/local-voice')
+    const { capture } = await import('@/lib/local-voice')
+    capture.sharing = true
+    try {
+      prefs.$longPause.set(true)
+      const onDelegation = vi.fn()
+      const onTranscript = vi.fn()
+      const { delegates, userSays } = await connected({ onDelegation, onTranscript })
+      userSays('Check the build')
+      expect(onTranscript).toHaveBeenCalledWith(expect.objectContaining({ speaker: 'user', text: 'Check the build' }))
+      await vi.advanceTimersByTimeAsync(600)
+      delegates('d1')
+      await vi.advanceTimersByTimeAsync(1400)
+      expect(onDelegation).not.toHaveBeenCalled()
+      userSays(' and the tests.')
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(onDelegation).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(onDelegation).toHaveBeenCalledOnce()
+      expect(onDelegation.mock.calls[0][1].map((f: { text: string }) => f.text).join('')).toBe(
+        'Check the build and the tests.'
+      )
+    } finally {
+      prefs.$longPause.set(false)
+      capture.sharing = false
+      vi.useRealTimers()
+    }
+  })
   // hl6: GPT-Live delegated at a 0.6 s pause, so "and save it to a file called hike plan" became a
   // second request (an aside row) instead of part of the first.
   it('a delegation opened while the user may still be talking waits for the rest, which joins its request', async () => {

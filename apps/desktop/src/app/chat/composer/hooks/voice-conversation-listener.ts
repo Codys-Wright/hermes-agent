@@ -12,6 +12,7 @@ import type { SharedMic } from '@/lib/voice-shared-mic'
 import { isVoiceStopCommand } from '@/lib/voice-stop-word'
 import { beginVoiceTurnTiming, markVoiceTiming, type VoiceTurnTiming } from '@/lib/voice-timing'
 import { startUtteranceStream, type UtteranceStream } from '@/lib/voice-utterance-stream'
+import { extraPauseMs } from '@/store/local-voice'
 import { $voiceEndpointMaxMs, $voiceEndpointMs, $voiceSilenceMs, $voiceSilenceOverrideMs } from '@/store/voice-prefs'
 
 import { type MicRecorderErrorCopy, openSharedMic } from './use-mic-recorder'
@@ -127,13 +128,14 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
       lastHold =
         stream && !stream.preview
           ? endpointHoldMs(stream.partial(), {
-            endpointMaxMs: $voiceEndpointMaxMs.get(),
-            endpointMs: $voiceEndpointMs.get(),
-            fixedMs: $voiceSilenceOverrideMs.get(),
-            isStopPhrase: isVoiceStopCommand
-          })
-        : legacyHold()
+              endpointMaxMs: $voiceEndpointMaxMs.get(),
+              endpointMs: $voiceEndpointMs.get(),
+              fixedMs: $voiceSilenceOverrideMs.get(),
+              isStopPhrase: isVoiceStopCommand
+            })
+          : legacyHold()
 
+      lastHold += extraPauseMs()
       return lastHold
     }
 

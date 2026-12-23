@@ -17,7 +17,8 @@ import {
   playSpeechText,
   silenceVoicePlayback,
   startSpeechStream,
-  stopVoicePlayback
+  stopVoicePlayback,
+  voicePlaybackLevel
 } from './voice-playback'
 import { cutMicFrames, type TalkFrame } from './voice-talk-over'
 
@@ -118,6 +119,8 @@ class FakeAudioContext {
     duration: length / rate,
     getChannelData: () => new Float32Array(length)
   }))
+  amplitude = 0.055
+  createAnalyser = vi.fn(() => ({ getFloatTimeDomainData: (frame: Float32Array) => frame.fill(this.amplitude) }))
   createGain = vi.fn(() => ({ connect: vi.fn(), gain: { value: 1 } }))
   createBufferSource = vi.fn(() => ({
     buffer: null as unknown,
@@ -284,7 +287,12 @@ describe('voice-playback teardown (#91991)', () => {
     ws.serverPcm(64)
     const output = FakeAudioContext.instances[0].createGain.mock.results[0]?.value as { gain: { value: number } }
 
+    expect(voicePlaybackLevel()).toBeCloseTo(0.5)
+    FakeAudioContext.instances[0].amplitude = 0.11
+    expect(voicePlaybackLevel()).toBeGreaterThan(0.5)
+    expect(FakeAudioContext.instances[0].createAnalyser).toHaveBeenCalledOnce()
     silenceVoicePlayback(true)
+    expect(voicePlaybackLevel()).toBe(0)
 
     expect(output.gain.value).toBe(0)
     expect(ws.close).not.toHaveBeenCalled()

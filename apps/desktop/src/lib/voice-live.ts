@@ -12,6 +12,7 @@ import { capture, voiceInput } from '@/lib/local-voice'
 import { LiveCommentaryQueue } from '@/lib/voice-live-commentary'
 import { LiveUtteranceHold } from '@/lib/voice-live-utterance-hold'
 import { decodeServerEvent, encodeClientEvent, type LiveWireProtocol, parseWireProtocol } from '@/lib/voice-live-wire'
+import { analyserLevel } from '@/lib/voice-mic-level-tap'
 import { openTalkOverTap, TalkOverHold, type TalkOverTap } from '@/lib/voice-talk-over'
 
 /**
@@ -204,6 +205,7 @@ export interface VoiceLiveDelegationOptions {
 }
 
 export interface VoiceLiveTransport {
+  assistantLevel?(): number | null
   readonly connected: boolean
   sessionId: null | string
   activeDelegationId: null | string
@@ -775,6 +777,13 @@ export class VoiceLiveSession implements VoiceLiveTransport {
 
     this.started = true
     this.sessionId = sessionId ?? this.sessionId
+  }
+
+  assistantLevel() {
+    if (this.audio.muted || this.audio.paused) {
+      return 0
+    }
+    return this.analyser ? analyserLevel(this.analyser) : null
   }
 
   private armSpeakingProbe(stream: MediaStream): void {

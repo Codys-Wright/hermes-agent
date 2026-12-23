@@ -6,6 +6,7 @@ import { getApiRequestConnection, getApiRequestProfile, speakText } from '@/herm
 import { endAudibleSpeech, markSpeechAudible } from '@/lib/voice-audible-speech'
 import { directTtsConfig, type DirectTtsConfig } from '@/lib/voice-client-direct'
 import { openClientDirectSpeechSession } from '@/lib/voice-direct-speech'
+import { analyserLevel } from '@/lib/voice-mic-level-tap'
 import { clearVoiceSpeechFailure, reportVoiceSpeechFailure } from '@/lib/voice-speech-failure'
 import { RECONNECT_ATTEMPT_TIMEOUT_MS, withTimeout } from '@/lib/with-timeout'
 import {
@@ -204,6 +205,46 @@ export function silenceVoicePlayback(next: boolean) {
   if (currentAudio) {
     currentAudio.muted = next
   }
+}
+
+// Tap the existing gain in parallel; never put a meter in the output path.
+const meters = new WeakMap<GainNode, AnalyserNode>()
+export const elementMeters = new WeakMap<HTMLAudioElement, AnalyserNode>()
+export function voicePlaybackLevel(): number | null {
+  if (silenced || $voicePlayback.get().source !== 'voice-conversation') {
+    return 0
+  }
+  if (currentAudio && !currentAudio.paused && !currentAudio.ended) {
+    const meter = elementMeters.get(currentAudio)
+    return meter ? analyserLevel(meter) : null
+  }
+  let peak = 0
+  for (const [context, until] of soundingUntil) {
+    if (context.state !== 'running' || context.currentTime >= until) {
+      continue
+    }
+    const output = outputs.get(context)
+    if (!output) {
+      return null
+    }
+    try {
+      let meter = meters.get(output)
+      if (!meter) {
+        meter = context.createAnalyser()
+        meter.fftSize = 1024
+        output.connect(meter)
+        meters.set(output, meter)
+      }
+      const value = analyserLevel(meter)
+      if (value === null) {
+        return null
+      }
+      peak = Math.max(peak, value)
+    } catch {
+      return null
+    }
+  }
+  return peak
 }
 
 export function isVoicePlaybackSilenced(): boolean {

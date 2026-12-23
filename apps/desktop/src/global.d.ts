@@ -158,6 +158,7 @@ declare global {
       localVoice?: {
         enable: (on: boolean) => void
         publish: (state: VoiceSnapshot) => void
+        levels: (owner: string, mic: number | null, assistant: number | null) => void
         listen: (fn: (command: VoiceCommand) => void) => () => void
       }
       wakeIndicator?: {

@@ -206,9 +206,87 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
       }
     })
   })
-  const beat = setInterval(broadcast, 5000)
+  // A second listener keeps admission, backpressure and teardown completely
+  // separate. No role negotiation or command parser on this socket.
+  const viewers = new Set<Socket>()
+  let viewerSeq = 0
+  function writeView(socket: Socket, line: string) {
+    if (socket.destroyed) {
+      return
+    }
+    try {
+      if (!socket.write(line)) {
+        // A large, healthy snapshot can also cross highWaterMark. Allow a
+        // bounded drain window, but never enqueue a second frame behind it.
+        const deadline = setTimeout(() => socket.destroy(), 1000)
+        const clear = () => {
+          clearTimeout(deadline)
+          socket.off('close', clear)
+          socket.off('drain', clear)
+        }
+        socket.once('drain', clear)
+        socket.once('close', clear)
+      }
+    } catch {
+      socket.destroy()
+    }
+  }
+  function snapshotForViewers(target?: Socket) {
+    if (!state || !viewers.size) {
+      return
+    }
+    const line =
+      JSON.stringify({
+        ...state,
+        owner: undefined,
+        task: undefined,
+        controls: undefined,
+        v: 1,
+        type: 'snapshot',
+        seq: ++viewerSeq
+      }) + '\n'
+    if (Buffer.byteLength(line) > 1048576) {
+      for (const socket of target ? [target] : viewers) {
+        socket.destroy()
+      }
+      return
+    }
+    for (const socket of viewers) {
+      if ((!target || target === socket) && !socket.writableNeedDrain) {
+        writeView(socket, line)
+      }
+    }
+  }
+  const reader = createServer(socket => {
+    socket.on('error', () => socket.destroy())
+    if (viewers.size >= 4) {
+      socket.destroy()
+      return
+    }
+    viewers.add(socket)
+    socket.once('close', () => viewers.delete(socket))
+    socket.once('data', () => socket.destroy())
+    snapshotForViewers(socket)
+  })
+  const viewPath = join(dir, 'voice-ro.sock')
+  reader.on('error', () => reader.close())
+  reader.listen(viewPath, () => {
+    try {
+      chmodSync(viewPath, 0o600)
+    } catch {
+      reader.close()
+    }
+  })
+  const beat = setInterval(() => {
+    broadcast()
+    snapshotForViewers()
+  }, 5000)
   function close() {
     clearInterval(beat)
+    reader.close()
+    for (const viewer of viewers) {
+      viewer.destroy()
+    }
     drop()
     listener.close()
   }
@@ -238,6 +316,26 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
       }
       state = next
       broadcast()
+      snapshotForViewers()
+    },
+    levels(owner: string, mic: number | null, assistant: number | null) {
+      if (!viewers.size || !state?.active || owner !== state.owner) {
+        return
+      }
+      const level = (n: number | null) =>
+        n !== null && Number.isFinite(n) ? Math.round(Math.max(0, Math.min(1, n)) * 1000) / 1000 : null
+      const line =
+        JSON.stringify({
+          v: 1,
+          type: 'levels',
+          mic: state.muted || !state.mic ? 0 : level(mic),
+          assistant: state.voice ? level(assistant) : 0
+        }) + '\n'
+      for (const viewer of viewers) {
+        if (!viewer.writableNeedDrain) {
+          writeView(viewer, line)
+        }
+      }
     }
   }
 }

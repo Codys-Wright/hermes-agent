@@ -7,14 +7,30 @@ import { closeMeterContext } from '@/lib/mic-meter-context'
  * Engine-independent: every live engine hands over its own echo-cancelled capture
  * (`VoiceLiveHandlers.onMicStream`), so this opens no second device. One AnalyserNode on that
  * stream, read by the budgeted renderer loop at `SAMPLE_FPS` (plenty for 2px bars; the loop parks
- * while the window is hidden). Nothing is sent anywhere.
+ * while the window is hidden). Local sharing can read the level, never the samples.
  */
+
+const meterFrames = new WeakMap<AnalyserNode, Float32Array<ArrayBuffer>>()
+export function analyserLevel(node: AnalyserNode): number | null {
+  try {
+    let frame = meterFrames.get(node)
+    if (!frame) {
+      frame = new Float32Array(node.fftSize)
+      meterFrames.set(node, frame)
+    }
+    node.getFloatTimeDomainData(frame)
+    return displayLevel(frame)
+  } catch {
+    return null
+  }
+}
 
 const SAMPLE_FPS = 16
 /** RMS (0..1 of full scale) mapped to 1.0. Speech at a normal distance sits around 0.05-0.2. */
 const FULL_SCALE_RMS = 0.22
 
 export interface MicLevelTap {
+  read?: () => number | null
   close: () => void
 }
 
@@ -70,6 +86,7 @@ export function openMicLevelTap(stream: MediaStream, onLevel: (level: number) =>
     void audio.resume().catch(() => undefined)
 
     return {
+      read: () => analyserLevel(analyser),
       close: () => {
         if (closed) {
           return

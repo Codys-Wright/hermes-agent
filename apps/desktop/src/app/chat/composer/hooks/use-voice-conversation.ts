@@ -960,9 +960,11 @@ export function useVoiceConversation({
           }
         }
 
-        // A stop command said mid-task stops the task even when it also ends the chat.
-        if (isVoiceStopCommand(transcript)) {
-          interruptTurn()
+        // A busy turn prevents the follow-up listen below. Hang up now, without
+        // turning a media control into an interrupt of the running task.
+        if (busyRef.current && isVoiceStopCommand(transcript)) {
+          fireStopWord()
+          return
         }
 
         // A spoken stop command while barging: playback was already cut at trip

@@ -1,5 +1,6 @@
 import { atom } from 'nanostores'
 
+import { capture as voiceGate } from '@/lib/local-voice'
 import { type ClientWakeCaptureHandle, startClientWakeCapture, WakeFeedError } from '@/lib/wake-client-capture'
 import {
   $gateway,
@@ -87,7 +88,15 @@ export function stopClientCapture(): void {
   clientCapture = null
 }
 
+export function wakeIsArmed() {
+  const state = $wakeWord.get()
+  return state.listening && !state.engineFailing && !!clientCapture && !voiceGate.wakeBlocked
+}
+
 async function maybeStartClientCapture(result: WakeStartResponse | null | undefined): Promise<void> {
+  if (voiceGate.wakeBlocked) {
+    return
+  }
   stopClientCapture()
   const epoch = captureEpoch
   // The home this capture feeds: a failure must stop THAT backend's ear and release only it, not
@@ -110,7 +119,14 @@ async function maybeStartClientCapture(result: WakeStartResponse | null | undefi
     }
 
     stopClientCapture()
-    $wakeWord.set({ ...$wakeWord.get(), engineFailing: false, listening: false, notice: error.message, pending: false, unheard: [] })
+    $wakeWord.set({
+      ...$wakeWord.get(),
+      engineFailing: false,
+      listening: false,
+      notice: error.message,
+      pending: false,
+      unheard: []
+    })
 
     // Refused or failed feeds are the link (a backend restart, sleep, a Wi-Fi blip, a lease lost
     // to a reconnect), not the mic: keep the home and its reconnect re-arm, and no hold.
@@ -352,7 +368,10 @@ async function wakeHome(socket?: WakeRequester, expected?: WakeHome): Promise<Wa
     return wakeRequester
   }
 
-  if (expected && (gateway !== expected.socket || route.profile !== expected.profile || route.connectionId !== expected.connectionId)) {
+  if (
+    expected &&
+    (gateway !== expected.socket || route.profile !== expected.profile || route.connectionId !== expected.connectionId)
+  ) {
     release()
 
     return wakeRequester
@@ -549,7 +568,7 @@ function reattachClientFeeder(status: WakeStatusResponse): void {
  * hidden default.
  */
 export async function armWakeWord(socket?: WakeRequester): Promise<void> {
-  if (heldOffByCaptureFailure) {
+  if (heldOffByCaptureFailure || voiceGate.wakeBlocked) {
     return
   }
 
@@ -636,7 +655,11 @@ function movedFrom(issuer: WakeIssuer): boolean {
 
   const route = activeGatewayRoute()
 
-  return $gateway.get() !== issuer.socket || route.profile !== issuer.route.profile || route.connectionId !== issuer.route.connectionId
+  return (
+    $gateway.get() !== issuer.socket ||
+    route.profile !== issuer.route.profile ||
+    route.connectionId !== issuer.route.connectionId
+  )
 }
 
 let wakeClick = 0
@@ -684,7 +707,11 @@ export async function toggleWakeWord(socket?: WakeRequester): Promise<void> {
           ? { home, route: activeGatewayRoute(), socket: $gateway.get() }
           : { home, route: { connectionId, profile }, socket: home.socket as WakeSocket }
       }
-      const result = await request<WakeStartResponse>('wake.start', { persist: true, surface: 'gui', client_capture: true })
+      const result = await request<WakeStartResponse>('wake.start', {
+        persist: true,
+        surface: 'gui',
+        client_capture: true
+      })
       // Timeout dropped the route hold and reconnect watcher. Restore both before the
       // feeder starts, or the next agent switch redirects every subsequent request.
       if (result?.started && issuer && !home && !movedFrom(issuer)) {
@@ -750,12 +777,13 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
  * this is a passive path and must not flip config.
  */
 export async function resumeWakeAfterVoice(socket?: WakeRequester): Promise<void> {
-  if (heldOffByCaptureFailure) {
+  if (heldOffByCaptureFailure || voiceGate.wakeBlocked) {
     return
   }
 
+  const epoch = voiceGate.wakeEpoch
   const hold = captureHoldEpoch
-  const failedMeanwhile = () => hold !== captureHoldEpoch
+  const failedMeanwhile = () => hold !== captureHoldEpoch || epoch !== voiceGate.wakeEpoch || voiceGate.wakeBlocked
   const request = socket ? await wakeHome(socket) : wakeRequester
   // On for this session though config could not record it: config's "off" is not the user's,
   // unless it changed since (the backend refuses the retry then: `disabled_elsewhere`).

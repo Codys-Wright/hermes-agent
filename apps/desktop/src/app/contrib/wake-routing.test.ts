@@ -76,6 +76,16 @@ describe('routeWakeDetection', () => {
     expect($voiceConversationStartRequest.get()).toBe(before + 1)
   })
 
+  it('routes Hey Atlas on default to the atlas draft before starting the call', async () => {
+    const before = $voiceConversationStartRequest.get()
+    routeWakeDetection({ profile: 'atlas', start_new_session: true })
+    expect(newSessionInProfile).toHaveBeenCalledWith('atlas')
+    expect($voiceConversationStartRequest.get()).toBe(before)
+    markFreshSessionServed($freshSessionRequest.get())
+    await flush()
+    expect($voiceConversationStartRequest.get()).toBe(before + 1)
+  })
+
   it('calls in the chat already open for the agent on screen, like its call button', () => {
     // A fresh draft first raced the composer's start and produced a glitchy new chat; the wake
     // word now takes the call button's path, start_new_session or not.
@@ -88,7 +98,7 @@ describe('routeWakeDetection', () => {
     expect($voiceConversationStartRequest.get()).toBe(before + 1)
   })
 
-  it("opens the agent on the backend whose listener fired, not a same-named one on screen", async () => {
+  it('opens the agent on the backend whose listener fired, not a same-named one on screen', async () => {
     // A second connection is on screen and also has a "default". The listener that heard
     // "hey hermes" belongs to the first backend: its Hermes opens, not the on-screen one.
     route.connectionId = 'conn-b'

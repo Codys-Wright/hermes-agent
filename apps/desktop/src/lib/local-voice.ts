@@ -7,6 +7,13 @@ export class CaptureGate {
   private readonly tracks = new Set<MediaStreamTrack>()
   private timer?: ReturnType<typeof setTimeout>
   sharing = false
+  wakeBlocked = false
+  routeEpoch = 0
+  wakeEpoch = 0
+  pauseWake() {
+    this.wakeBlocked = true
+    this.wakeEpoch++
+  }
   expired = () => {}
 
   get revoked() {
@@ -108,22 +115,45 @@ export class CaptureGate {
   }
 }
 
+// Shorten the playback copy only, never the message or the prompt.
+export function shortSpeech(text: string) {
+  const lead = text
+    .trim()
+    .replace(/^#+\s+/, '')
+    .split(/(?<=[.!?])\s+|\n\s*\n/)[0]
+  return lead.length <= 200 ? lead : lead.slice(0, 196).replace(/\s+\S*$/, '') + '…'
+}
+
 export class Captions {
+  result = false
+  submissions = 0
+  written(text: string) {
+    this.result = true
+    this.reply = text
+    this.item = undefined
+  }
   reply = ''
   transcript = ''
   error = ''
   private item?: string
   private until = 0
   heard(text: string) {
+    this.result = false
     this.transcript = text.slice(-4096)
     this.reply = this.error = ''
     this.item = undefined
   }
   answer(text: string) {
+    if (this.result) {
+      return
+    }
     this.reply = text.trimStart().slice(-4096)
     this.until = Date.now() + 15000
   }
   live(item: string | undefined, text: string) {
+    if (this.result) {
+      return
+    }
     this.answer((item === this.item ? this.reply : '') + text)
     this.item = item
   }
@@ -133,7 +163,7 @@ export class Captions {
     }
   }
   expire() {
-    if (Date.now() > this.until) {
+    if (!this.result && Date.now() > this.until) {
       this.reply = ''
     }
   }

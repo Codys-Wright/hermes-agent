@@ -256,6 +256,24 @@ describe('useVoiceConversation full-duplex barge-in', () => {
     await waitFor(() => expect(onInterrupt).toHaveBeenCalledTimes(1))
   })
 
+  it('bare stop hangs up during work without interrupting the turn', async () => {
+    const { hook, onInterrupt, onStopWord, onSubmit } = renderConversation({ transcript: 'stop' })
+    await act(async () => {
+      await hook.result.current.start()
+    })
+    await enterThinking(hook)
+    await waitFor(() => expect(monitorCalls.length).toBeGreaterThan(0))
+    act(() => {
+      monitorCalls.at(-1)?.onSpeech(false)
+    })
+    await act(async () => {
+      monitorCalls.at(-1)?.onUtterance?.(new Blob(['s'], { type: 'audio/webm' }))
+    })
+    expect(onInterrupt).not.toHaveBeenCalled()
+    expect(onStopWord).toHaveBeenCalledOnce()
+    expect(onSubmit).toHaveBeenCalledOnce()
+  })
+
   it('submits the captured interruption once the interrupt settles (busy clears)', async () => {
     const { hook, onSubmit } = renderConversation({ transcript: 'no, do it differently' })
 

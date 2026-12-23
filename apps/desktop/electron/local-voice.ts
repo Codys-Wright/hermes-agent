@@ -11,6 +11,13 @@ export interface Snapshot {
   thread: boolean
   voice: boolean
   active?: boolean
+  controls?: boolean
+  working?: boolean
+  busy?: boolean
+  result?: boolean
+  wakeArmed?: boolean
+  notice?: string
+  task?: string
   agent?: string
   engine?: string
   transcript: string
@@ -20,7 +27,21 @@ export interface Snapshot {
 }
 export interface Command {
   owner: string
-  cmd: 'ptt' | 'mode' | 'mute' | 'voice' | 'open' | 'cancel' | 'revoke' | 'lock' | 'unlock'
+  cmd:
+    | 'ptt'
+    | 'mode'
+    | 'mute'
+    | 'voice'
+    | 'open'
+    | 'cancel'
+    | 'revoke'
+    | 'lock'
+    | 'unlock'
+    | 'connected'
+    | 'hangup'
+    | 'stopTask'
+    | 'dismiss'
+  task?: string
   value?: boolean | Snapshot['mode']
 }
 
@@ -46,6 +67,7 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
   }
   let peer: Socket | undefined
   let state: Snapshot | undefined
+  let fullReply = false
   let subscribed = false
   let seq = 0
   let deadline: NodeJS.Timeout | undefined
@@ -71,6 +93,10 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
     // JS characters: even a short caption can exceed the wire limit.
     const frame = { ...state, seq: ++seq, v: 1 }
     let line = JSON.stringify(frame) + '\n'
+    if (fullReply && Buffer.byteLength(line) <= 1048576) {
+      peer.write(line)
+      return
+    }
     if (Buffer.byteLength(line) > 8192) {
       const base = JSON.stringify({ ...frame, transcript: '', reply: '' }) + '\n'
       const budget = Math.floor((8192 - Buffer.byteLength(base)) / 2)
@@ -98,6 +124,10 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
     }
     const { cmd, owner, value } = frame
     if (cmd === 'subscribe') {
+      fullReply = frame.fullReply === true
+      if (!subscribed) {
+        send({ owner: '*', cmd: 'connected' })
+      }
       subscribed = true
       broadcast()
       return
@@ -105,8 +135,13 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
     if (!subscribed || !state || owner !== state.owner) {
       return
     }
+    if (cmd === 'stopTask' && state.working && state.task && frame.task === state.task) {
+      send({ owner, cmd, task: state.task })
+      return
+    }
     if (
       cmd === 'cancel' ||
+      cmd === 'hangup' ||
       (cmd === 'ptt' && value === false) ||
       (cmd === 'mute' && value === true) ||
       (cmd === 'mode' && ['off', 'ptt', 'conversation', 'wake'].includes(value))
@@ -114,7 +149,7 @@ export function serveVoice(runtime: string, send: (command: Command) => void) {
       clearTimeout(deadline)
       deadline = undefined
     }
-    if (cmd === 'cancel' || cmd === 'open') {
+    if (cmd === 'cancel' || cmd === 'open' || cmd === 'hangup' || cmd === 'dismiss') {
       send({ cmd, owner })
     }
     if (cmd === 'mode' && ['off', 'ptt', 'conversation', 'wake'].includes(value)) {

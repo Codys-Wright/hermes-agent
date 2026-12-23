@@ -1,6 +1,18 @@
 import { expect, test, vi } from 'vitest'
 
-import { Captions, CaptureGate } from './local-voice'
+import { Captions, CaptureGate, shortSpeech } from './local-voice'
+
+test('only the speech path gets a short lead; written result survives live paraphrase and timeout', () => {
+  const c = new Captions()
+  const text = 'Tests passed.\n\n' + 'Details. '.repeat(900)
+  expect(shortSpeech(text)).toBe('Tests passed.')
+  c.written(text)
+  c.live('model', 'all good')
+  c.expire()
+  expect(c.reply).toBe(text)
+  c.heard('next')
+  expect(c.reply).toBe('')
+})
 
 test.each(['live', 'chained'])('%s: mute stops tracks and fences pending opens', async () => {
   const gate = new CaptureGate()

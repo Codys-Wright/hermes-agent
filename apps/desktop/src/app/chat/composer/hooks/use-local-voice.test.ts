@@ -10,7 +10,10 @@ import type { Command } from '../../../../../electron/local-voice'
 import { useLocalVoice } from './use-local-voice'
 
 vi.mock('@/store/wake-word', () => ({
-  $wakeWord: { get: () => ({ listening: false }) },
+  $wakeWord: { get: () => ({ listening: true }) },
+  pauseWakeWord: vi.fn(async () => {}),
+  resumeWakeAfterVoice: vi.fn(async () => {}),
+  wakeIsArmed: () => true,
   stopClientCapture: vi.fn(),
   toggleWakeWord: vi.fn()
 }))
@@ -201,7 +204,7 @@ test.each(['GPT-Live', 'chained', 'wake', 'released then conversation', 'held', 
         expect(end).not.toHaveBeenCalled()
         expect(capture.live).toBe(true)
         expect(publish).toHaveBeenLastCalledWith(
-          expect.objectContaining({ mode: scenario === 'wake' ? 'wake' : 'conversation', mic: true })
+          expect.objectContaining({ mode: scenario === 'wake' ? 'ptt' : 'conversation', mic: scenario !== 'wake' })
         )
       }
     } finally {

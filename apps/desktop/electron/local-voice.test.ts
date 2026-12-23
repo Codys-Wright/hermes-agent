@@ -67,6 +67,13 @@ test('private socket, stale owner rejected, held mic revoked on disconnect', asy
     expect(frame.owner).toBe('a')
     expect(frame.reply).toMatch(/^😀+done$/u)
     expect(frame.transcript).toMatch(/newest$/)
+    expect(send).toHaveBeenCalledWith({ owner: '*', cmd: 'connected' })
+    client.write('{"v":1,"cmd":"subscribe","fullReply":true}\n')
+    let large = ''
+    while (!large.includes('\n')) {
+      large += String((await once(client, 'data'))[0])
+    }
+    expect(JSON.parse(large).reply).toBe('😀'.repeat(3000) + 'done')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       client.write('{"v":1,"owner":"old","cmd":"cancel"}\n{"v":1,"owner":"a","cmd":"ptt","value":true}\n')

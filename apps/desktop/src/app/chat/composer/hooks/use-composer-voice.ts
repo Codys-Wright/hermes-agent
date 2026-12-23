@@ -6,7 +6,7 @@ import { useSessionView } from '@/app/chat/session-view'
 import { useI18n } from '@/i18n'
 import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
-import { Captions, capture } from '@/lib/local-voice'
+import { Captions, capture, shortSpeech } from '@/lib/local-voice'
 import {
   adoptSpokenReplySession,
   assistantTurnKey,
@@ -30,7 +30,7 @@ import { $voiceConversationStartRequest, isFreshDraftScope, takeVoiceConversatio
 import { resetBrowseState } from '@/store/composer-input-history'
 import { recordFeatureUse } from '@/store/desktop-metrics'
 import { notify, notifyError } from '@/store/notifications'
-import { $activeProfile } from '@/store/profile'
+import { $activeGatewayProfile, $newChatProfile } from '@/store/profile'
 import { requestRoute } from '@/store/recovery-requests'
 import { $todosBySession } from '@/store/todos'
 import {
@@ -119,7 +119,7 @@ export function useComposerVoice({
 }: UseComposerVoiceArgs) {
   const { t } = useI18n()
   // A tile's composer speaks ITS transcript, not the primary chat's.
-  const { $messages } = useComposerScope()
+  const { $messages, profile: scopeProfile } = useComposerScope()
   // Where the voice's spoken lines are shown (store/voice-spoken-lines.ts): display only, they never
   // become a message, a submit or model input.
   const { beginSpokenLine, endSpokenLines, sendSpokenAside, submitFromVoice } = useVoiceSpokenLineBinding(
@@ -237,12 +237,22 @@ export function useComposerVoice({
   const pendingTurnResponse = () => {
     const messages = $messages.get()
 
-    return collectUnspokenTurnSpeech(
+    const reply = collectUnspokenTurnSpeech(
       messages,
       resolveSpokenReply(sessionId, messages)?.id ?? null,
       message => message.voiceAside === true,
       { turnRunning: busyRef.current }
     )
+    if (!capture.sharing || !reply) {
+      return reply
+    }
+    // Don't speak tool narration instead of the answer. The panel reads the
+    // unmodified message separately, even if the call is gone by then.
+    if (busyRef.current || reply.pending) {
+      return null
+    }
+    const final = messages.findLast(m => m.role === 'assistant' && !m.hidden)
+    return { ...reply, text: shortSpeech((final && chatMessageText(final)) || reply.text) }
   }
 
   const consumePendingResponse = () => {
@@ -272,6 +282,7 @@ export function useComposerVoice({
     triggerHaptic('submit')
     resetBrowseState(sessionId)
     clearDraftForVoice()
+    captions.submissions++
     await submitFromVoice(() => onSubmit(text, { voiceTurn: true, ...(voiceAside && { voiceAside }) }))
   }
 
@@ -281,6 +292,7 @@ export function useComposerVoice({
     triggerHaptic('submit')
     resetBrowseState(sessionId)
     clearDraftForVoice()
+    captions.submissions++
     await submitFromVoice(() => onSubmit(text, { surface: 'voice-live', voiceContext }))
   }
 
@@ -669,7 +681,13 @@ export function useComposerVoice({
   )
 
   useEffect(() => {
-    if (target === 'main' && !disabled && takeVoiceConversationStart(voiceStartRequest) && !voiceConversationActive) {
+    if (
+      target === 'main' &&
+      !disabled &&
+      takeVoiceConversationStart(voiceStartRequest) &&
+      !voiceConversationActive &&
+      !capture.wakeBlocked
+    ) {
       startCall()
     }
   }, [disabled, startCall, target, voiceConversationActive, voiceStartRequest])
@@ -779,9 +797,10 @@ export function useComposerVoice({
     active: voiceConversationActive,
     live: liveEngineActive,
     engine: activeLiveMode ?? 'voice-chat',
-    agent: $activeProfile.get() || 'default',
+    agent: (!sessionId && $newChatProfile.get()) || scopeProfile || $activeGatewayProfile.get() || 'default',
     thread: Boolean(sessionId),
-    disabled,
+    busy,
+    disabled: disabled || voiceStatus !== 'idle',
     start: startCall,
     end: endConversation,
     conversation,

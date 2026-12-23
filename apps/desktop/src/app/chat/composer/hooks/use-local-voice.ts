@@ -3,9 +3,8 @@ import { useStore } from '@nanostores/react'
 import { useLayoutEffect, useRef } from 'react'
 
 import { type Captions, capture } from '@/lib/local-voice'
-import { $wakeDetectedCount } from '@/lib/wake-indicator'
 import { $localVoice } from '@/store/local-voice'
-import { $wakeWord, pauseWakeWord, resumeWakeAfterVoice, stopClientCapture, toggleWakeWord } from '@/store/wake-word'
+import { $wakeWord, pauseWakeWord, resumeWakeAfterVoice, stopClientCapture, wakeIsArmed } from '@/store/wake-word'
 
 import type { Snapshot } from '../../../../../electron/local-voice'
 
@@ -18,6 +17,7 @@ interface View {
   agent?: string
   thread: boolean
   disabled: boolean
+  busy?: boolean
   start: () => void
   end: () => void
   cancel: () => void
@@ -33,8 +33,8 @@ interface View {
   captions: Captions
 }
 
-// The bridge gets a generation, not a session id. Never retarget a queued
-// command on a different chat. The existing composer owns both engines.
+// v1 ptt means Ready. Wake is an independent Hermes preference, never a
+// competing input mode. Only an explicit Off persists across controllers.
 export function useLocalVoice(view: View) {
   const enabled = useStore($localVoice) && view.main
   const latest = useRef(view)
@@ -49,80 +49,154 @@ export function useLocalVoice(view: View) {
     const owner = randomUuid()
     const captions = latest.current.captions
     const voiceKey = 'desktop.localVoice.speak'
-    let voice = localStorage.getItem(voiceKey) !== 'off'
-    let mode: Snapshot['mode'] = $wakeWord.get().listening ? 'wake' : latest.current.active ? 'conversation' : 'ptt'
-    let held = false
     const muteKey = 'desktop.localVoice.mute'
+    const offKey = 'desktop.localVoice.off'
+    let voice = localStorage.getItem(voiceKey) !== 'off'
+    let off = sessionStorage.getItem(offKey) === 'on'
     let muted = sessionStorage.getItem(muteKey) === 'on'
-    if (muted) {
-      capture.gate(false)
-    }
-    let started = false
-    let wakeUntil = 0
+    let detached = false
+    let held = false
+    let released = 0
+    let settling = 0
+    let progressed = false
+    let wasActive = false
+    let closing = false
     let previous = latest.current.answer()?.id
+    let submitted = captions.submissions
+    let task: string | undefined
+    let wasBusy = false
+    let taskRan = false
+    let engine = latest.current.engine
+    let notice = ''
+    let until = 0
     let last = ''
     let lastTime = 0
     capture.sharing = true
     capture.muted = muted
-    api.enable(true)
-    function shut() {
-      held = started = false
-      mode = 'off'
-      capture.close()
+
+    function pause() {
+      capture.pauseWake()
       stopClientCapture()
       if ($wakeWord.get().listening) {
         void pauseWakeWord().catch(() => {})
       }
-      latest.current.end()
-      captions.heard('')
     }
-    capture.expired = shut
+    function ready() {
+      if (off || muted || capture.locked || detached || closing || held || released || latest.current.active) {
+        return
+      }
+      capture.allow()
+      if (capture.wakeBlocked) {
+        capture.wakeBlocked = false
+        void resumeWakeAfterVoice().catch(() => {})
+      }
+    }
+    function hangup() {
+      held = false
+      released = settling = 0
+      wasActive = false
+      closing = latest.current.active
+      capture.close()
+      pause()
+      latest.current.end()
+      ready()
+    }
+    capture.expired = hangup
+    if (muted || off || capture.locked) {
+      hangup()
+    } else {
+      ready()
+    }
+    api.enable(true)
+
     function publish() {
       const current = latest.current
       const call = current.conversation
-      const active = current.active && !capture.revoked
-      if (active && !started && mode !== 'wake') {
-        mode = 'conversation'
+      const now = Date.now()
+      if (closing && !current.active) {
+        closing = false
+        ready()
       }
+      let active = current.active && !closing && !capture.revoked
+      if (active && !wasActive && !held && !released) {
+        pause()
+        captions.heard('')
+      }
+      if (wasActive && !active) {
+        hangup()
+      }
+      wasActive = active
+      // A voice submission can outlive media teardown. Never mirror a new
+      // unrelated text turn just because its composer is mounted.
+      const busy = !!current.busy
+      const answer = current.answer()
       if (active) {
-        started = true
+        engine = current.engine
       }
-      if (!active && started && !held) {
-        started = false
-        if (mode === 'conversation') {
-          mode = 'ptt'
+      if (submitted !== captions.submissions || (active && busy && !wasBusy)) {
+        submitted = captions.submissions
+        task = randomUuid()
+        taskRan = false
+      } else if (busy && !wasBusy && taskRan) {
+        // A stopped or failed turn may never have produced a final message.
+        task = undefined
+      }
+      if (task && busy) {
+        taskRan = true
+      }
+      if (busy && !wasBusy && captions.result) {
+        captions.heard('')
+      }
+      wasBusy = busy
+      if (!busy && answer && answer.id !== previous && (task || active) && answer.text.trim()) {
+        captions.written(answer.text)
+        task = undefined
+      }
+      if (answer && !busy) {
+        previous = answer.id
+      }
+      const working = !!task && busy
+      const tool = working ? current.tool() || '' : ''
+      captions.expire()
+      // Release closes the audio gate immediately. Leave the transport alive
+      // through STT, the agent and playback. A silent take has no status edge.
+      if (released && active) {
+        const idle = call.status === 'listening' || call.status === 'idle'
+        if (!idle || busy || captions.reply) {
+          progressed = true
+        }
+        if (!idle || busy) {
+          settling = 0
+        } else if (!settling) {
+          settling = now
+        }
+        if (idle && !busy && now - settling >= (progressed ? 1400 : 8000)) {
+          hangup()
+          active = false
         }
       }
       const words = active ? call.wordsStore.get() : ''
-      const tool = active ? current.tool() || '' : ''
-      const answer = active ? current.answer() : undefined
-      if (answer && answer.id !== previous) {
-        previous = answer.id
-        captions.answer(answer.text)
-      }
-      captions.expire()
-      const now = Date.now()
+      const showing = active || working || !!captions.reply
       const snapshot: Snapshot = {
         owner,
-        mode,
+        controls: true,
+        working,
+        task: working ? task : undefined,
+        busy: current.disabled || busy,
+        result: captions.result,
+        notice: now < until ? notice : '',
+        mode: active && !held && !released ? 'conversation' : off ? 'off' : 'ptt',
+        wakeArmed: !active && !capture.wakeBlocked && wakeIsArmed(),
         voice,
         thread: current.thread,
         muted: muted || (active && call.muted),
-        mic: capture.live,
-        state: captions.error
-          ? 'error'
-          : tool
-            ? 'working'
-            : now < wakeUntil
-              ? 'listening'
-              : active
-                ? call.status
-                : 'idle',
+        mic: active && capture.live && capture.allowed && !call.muted,
+        state: working ? 'working' : captions.error ? 'error' : active ? call.status : 'idle',
         active,
-        engine: active || captions.reply ? current.engine : undefined,
-        agent: active || captions.reply ? current.agent?.slice(0, 80) : undefined,
-        transcript: active || captions.reply ? (words || captions.transcript).slice(-4096) : '',
-        reply: captions.reply,
+        engine: showing ? engine : undefined,
+        agent: current.agent?.slice(0, 80),
+        transcript: showing ? (words || captions.transcript).slice(-4096) : '',
+        reply: working ? '' : captions.reply,
         error: captions.error,
         tool: tool.slice(0, 80)
       }
@@ -134,30 +208,52 @@ export function useLocalVoice(view: View) {
       }
     }
     const unlisten = api.listen(command => {
-      if (command.owner !== owner && !(command.owner === '*' && ['lock', 'unlock', 'revoke'].includes(command.cmd))) {
+      const { cmd, value } = command
+      if (
+        command.owner !== owner &&
+        !(command.owner === '*' && ['lock', 'unlock', 'revoke', 'connected'].includes(cmd))
+      ) {
         return
       }
       const current = latest.current
       const call = current.conversation
-      const { cmd, value } = command
+      if (
+        cmd === 'lock' ||
+        cmd === 'revoke' ||
+        cmd === 'hangup' ||
+        cmd === 'cancel' ||
+        cmd === 'mode' ||
+        (cmd === 'ptt' && value) ||
+        (cmd === 'mute' && value)
+      ) {
+        capture.routeEpoch++
+      }
       if (cmd === 'lock' || cmd === 'unlock') {
         capture.locked = cmd === 'lock'
         if (capture.locked) {
-          shut()
-        } else if (capture.revoked) {
-          mode = 'ptt'
+          hangup()
+        } else {
+          detached = false
+          ready()
         }
         last = ''
       } else if (capture.locked) {
         return
-      } else if (cmd === 'revoke' || cmd === 'cancel') {
-        if (cmd === 'cancel' && current.active) {
+      } else if (cmd === 'connected') {
+        detached = false
+        ready()
+        last = ''
+      } else if (cmd === 'revoke') {
+        detached = true
+        hangup()
+      } else if (cmd === 'hangup' || cmd === 'cancel') {
+        hangup()
+      } else if (cmd === 'stopTask') {
+        if (task && current.busy && command.task === task) {
           current.cancel()
         }
-        shut()
-        if (cmd === 'cancel') {
-          mode = 'ptt'
-        }
+      } else if (cmd === 'dismiss') {
+        captions.heard('')
       } else if (cmd === 'voice') {
         voice = value === true
         localStorage.setItem(voiceKey, voice ? 'on' : 'off')
@@ -165,95 +261,88 @@ export function useLocalVoice(view: View) {
         muted = value === true
         capture.muted = muted
         sessionStorage.setItem(muteKey, muted ? 'on' : 'off')
-        if (current.active && call.muted !== muted) {
-          call.toggleMute()
+        if (muted && (held || released)) {
+          hangup()
+        } else if (current.active && !closing) {
+          if (call.muted !== muted) {
+            call.toggleMute()
+          }
+          capture.gate(!muted)
+        } else if (muted) {
+          capture.close()
+          pause()
+        } else {
+          ready()
         }
-        if (muted) {
-          held = false
+      } else if (cmd === 'mode' && value !== 'conversation') {
+        off = value === 'off'
+        sessionStorage.setItem(offKey, off ? 'on' : 'off')
+        if (off || current.active || held || released) {
+          hangup()
+        } else {
+          ready()
+        }
+      } else if (cmd === 'ptt' && !value && held) {
+        held = false
+        capture.release()
+        capture.gate(false)
+        if (!current.active || !['listening', 'speaking', 'thinking', 'transcribing'].includes(call.status)) {
+          hangup()
+        } else {
+          released = Date.now()
+          settling = 0
+          progressed = false
+          if (!current.live && call.status === 'listening') {
+            call.stopTurn()
+          }
+        }
+      } else if (cmd === 'mode' || (cmd === 'ptt' && value && !held)) {
+        const reason =
+          off && cmd === 'ptt'
+            ? 'Voice is off'
+            : muted || call.muted
+              ? 'Microphone muted'
+              : current.disabled || current.busy || closing || detached
+                ? 'Composer busy'
+                : ''
+        if (reason) {
+          notice = reason
+          until = Date.now() + 2400
+        } else {
+          off = false
+          sessionStorage.removeItem(offKey)
+          held = cmd === 'ptt'
+          released = settling = until = 0
+          pause()
           capture.release()
-          capture.gate(false)
-          stopClientCapture()
-          if ($wakeWord.get().listening) {
-            void pauseWakeWord().catch(() => {})
-          }
-        } else if (mode !== 'off') {
-          capture.gate(mode !== 'ptt')
-          if (mode === 'wake') {
-            void resumeWakeAfterVoice()
-          }
-        }
-      } else if (cmd === 'mode' && typeof value === 'string') {
-        if (value === 'off') {
-          shut()
-        } else if (!muted && !call.muted) {
-          if (value === 'ptt') {
-            shut()
-            mode = value
-          } else if (value === 'wake') {
-            shut()
-            mode = value
-            capture.allow()
-            if ($wakeWord.get().listening) {
-              void resumeWakeAfterVoice()
-            } else {
-              void toggleWakeWord()
-            }
-          } else if (!current.disabled || current.active) {
-            held = false
-            capture.release()
-            mode = value
-            capture.allow()
-            if (!current.active) {
-              current.start()
-            }
-          }
-        }
-      } else if (cmd === 'ptt' && mode === 'ptt') {
-        if (value && !held && !muted && !call.muted && (!current.disabled || current.active)) {
-          held = started = true
-          captions.heard('')
           capture.allow()
-          capture.arm()
+          if (held) {
+            capture.arm()
+          }
+          captions.heard('')
           if (!current.active) {
             current.start()
-          }
-        } else if (!value && held) {
-          held = false
-          capture.release()
-          capture.gate(false)
-          if (!current.active || !captureReady(call.status, current.live)) {
-            shut()
-            mode = 'ptt'
-          } else if (!current.live) {
-            call.stopTurn()
           }
         }
       }
       publish()
     })
-    const unwatch = $wakeDetectedCount.listen(() => {
-      if (mode === 'wake' && !muted) {
-        wakeUntil = Date.now() + 500
-        publish()
-      }
-    })
     const timer = window.setInterval(publish, 120)
     publish()
     return () => {
       clearInterval(timer)
-      unwatch()
       unlisten()
-      shut()
+      detached = true
+      hangup()
+      captions.heard('')
       capture.sharing = false
       capture.expired = () => {}
       if (!$localVoice.get()) {
         capture.allow()
+        capture.wakeBlocked = false
+        void resumeWakeAfterVoice().catch(() => {})
       }
       api.enable(false)
     }
   }, [enabled, view.scope])
-}
-
-function captureReady(status: string, live: boolean) {
-  return status === 'listening' || (live && status === 'speaking')
 }

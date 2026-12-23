@@ -2,7 +2,7 @@ import { atom, type WritableAtom } from 'nanostores'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useI18n } from '@/i18n'
-import type { Captions } from '@/lib/local-voice'
+import { type Captions, capture, shortSpeech } from '@/lib/local-voice'
 import { sanitizeTextForSpeech } from '@/lib/speech-text'
 import {
   type LiveAuthFallback,
@@ -378,6 +378,10 @@ export function useVoiceLiveConversation({
       utteranceTimerRef.current = null
     }
 
+    if (stopTimerRef.current !== null) {
+      window.clearTimeout(stopTimerRef.current)
+      stopTimerRef.current = null
+    }
     userUtteranceRef.current = ''
     spokenLines.flush()
     finishedNote.cancel()
@@ -594,9 +598,12 @@ export function useVoiceLiveConversation({
           utteranceTimerRef.current = null
           const utterance = userUtteranceRef.current
           userUtteranceRef.current = ''
-          void askedCard.claim(utteranceIdRef.current, utterance)
+          if (!isVoiceStopCommand(utterance)) {
+            void askedCard.claim(utteranceIdRef.current, utterance)
+            return
+          }
 
-          if (sessionRef.current === session && isVoiceStopCommand(utterance)) {
+          if (sessionRef.current === session) {
             stopTimerRef.current = window.setTimeout(() => {
               stopTimerRef.current = null
 
@@ -663,6 +670,23 @@ export function useVoiceLiveConversation({
         )
         const heardPrompt = withoutTaskStatus(said, options?.action)
 
+        // A provider can classify bare “stop” as cancellation. The local
+        // transcript settle timer owns hang-up; don't send work or an interrupt.
+        if (stopTimerRef.current !== null || isVoiceStopCommand(userUtteranceRef.current)) {
+          return
+        }
+        if (options?.action === 'cancel') {
+          if (isVoiceStopCommand(heardPrompt)) {
+            void end()
+            latest.current.onStopWord?.()
+            return
+          }
+          // A speculative cancel can arrive before ASR. Without user words
+          // it cannot authorize stopping a task from a shared call.
+          if (capture.sharing && !heard.said && !userUtteranceRef.current) {
+            return
+          }
+        }
         const ignored =
           options?.action === 'aside'
             ? // Judged whole: "Use Rome. How's it going?" is a change even though "Use Rome." alone is
@@ -912,7 +936,12 @@ export function useVoiceLiveConversation({
 
       const note = progressNoteRef.current
 
-      if (!hasReply && !prompt && ledger.empty && progressCadenceRef.current.due(now, floorRef.current.quietFor(now), note)) {
+      if (
+        !hasReply &&
+        !prompt &&
+        ledger.empty &&
+        progressCadenceRef.current.due(now, floorRef.current.quietFor(now), note)
+      ) {
         progressCadenceRef.current.said(now, note)
         session.progress(delegationId, note)
       }
@@ -931,7 +960,8 @@ export function useVoiceLiveConversation({
       }
 
       // A long answer: its start is spoken, the rest stays in the chat (closed by wrapUp below).
-      const capped = capSpokenReply(response.text, { streaming: !final })
+      const spoken = capture.sharing ? shortSpeech(response.text) : response.text
+      const capped = capSpokenReply(spoken, { streaming: !final })
       const unsaid = ledger.unsaid(
         replySentences(capped.text, { final: final || capped.cut, sealed: idleSettled || capped.cut })
       )
@@ -1018,17 +1048,7 @@ export function useVoiceLiveConversation({
     tick()
 
     return () => window.clearInterval(timer)
-  }, [
-    activeDelegation,
-    askedCard,
-    busy,
-    corrections,
-    finishedNote,
-    ledger,
-    refreshStatus,
-    setDelegation,
-    status
-  ])
+  }, [activeDelegation, askedCard, busy, corrections, finishedNote, ledger, refreshStatus, setDelegation, status])
 
   const toggleMute = useCallback(() => {
     setMuted(value => {

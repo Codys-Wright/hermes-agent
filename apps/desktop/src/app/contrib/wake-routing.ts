@@ -1,6 +1,7 @@
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useEffect } from 'react'
 
+import { capture } from '@/lib/local-voice'
 import { activateWakeIndicator } from '@/lib/wake-indicator'
 import { playWakeSound } from '@/lib/wake-sound'
 import { requestVoiceConversationStart } from '@/store/composer'
@@ -38,6 +39,15 @@ const sameConnection = (a: null | string, b: null | string) => (a || LOCAL_CONNE
  * backend's agent.
  */
 export function routeWakeDetection(payload: undefined | WakeDetectedPayload, connectionId: null | string = null): void {
+  if (capture.wakeBlocked) {
+    return
+  }
+  const wakeEpoch = capture.routeEpoch
+  const startIfCurrent = () => {
+    if (wakeEpoch === capture.routeEpoch && !capture.wakeBlocked) {
+      requestVoiceConversationStart()
+    }
+  }
   // Free the Mac mic so voice conversation can open getUserMedia.
   // Server already pauses the detector lease; this stops client PCM feed.
   stopClientCapture()
@@ -58,7 +68,7 @@ export function routeWakeDetection(payload: undefined | WakeDetectedPayload, con
     // Another backend's agent: open a fresh chat on THAT connection (a session there cannot
     // continue the one on screen), then start voice once its draft is served.
     newSessionInAgent({ connectionId, profile: normalizeProfileKey(targetProfile) })
-    void freshSessionServed().then(requestVoiceConversationStart)
+    void freshSessionServed().then(startIfCurrent)
 
     return
   }
@@ -69,15 +79,17 @@ export function routeWakeDetection(payload: undefined | WakeDetectedPayload, con
       // The woken agent's new chat replaces the on-screen draft a render later. A start
       // requested now is taken by the outgoing draft, and the composer ends a conversation
       // whose chat is switched away (HADESK-620): chime, agent switch, nobody listening.
-      void freshSessionServed().then(requestVoiceConversationStart)
+      void freshSessionServed().then(startIfCurrent)
 
       return
     }
 
-    void ensureGatewayProfile(normalizeProfileKey(targetProfile)).catch((error: unknown) => {
-      // #81094: the voice-path switch must surface its failure too.
-      notifyError(error, `Failed to switch to profile "${normalizeProfileKey(targetProfile)}"`)
-    })
+    void ensureGatewayProfile(normalizeProfileKey(targetProfile))
+      .then(startIfCurrent)
+      .catch((error: unknown) => {
+        notifyError(error, `Failed to switch to profile "${normalizeProfileKey(targetProfile)}"`)
+      })
+    return
   }
 
   // The agent on screen: exactly what its call button does — a call in the chat already open.
